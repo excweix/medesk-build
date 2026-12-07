@@ -99,7 +99,7 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $PWD 'nsis_script.nsi'), $entry + "`r`n" + $original, [Text.UTF8Encoding]::new($false))
           & $nsis /V3 /INPUTCHARSET UTF8 /DVERSION=1.7.6.7 /DVERSION_NUMERIC=1.7.6.7 /DMEDESK_WITH_VDD /DMEDESK_WITH_DESKFLOW nsis_script.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $output = 'medesk-win-x64-1.7.6.7-custom.exe'
+          $output = 'medesk-win-x64-1.7.6.7.exe'
           if (!(Test-Path $output)) { throw 'Installer was not created.' }
           $hash = (Get-FileHash -Algorithm SHA256 $output).Hash.ToLowerInvariant()
           "$hash  $output" | Set-Content SHA256SUMS.txt -Encoding ascii
@@ -109,13 +109,13 @@ jobs:
         run: |
           $release = Join-Path $env:GITHUB_WORKSPACE 'windows-release'
           New-Item -ItemType Directory -Path $release -Force | Out-Null
-          Copy-Item 'apps/desktop/scripts/windows/medesk-win-x64-1.7.6.7-custom.exe' -Destination $release
+          Copy-Item 'apps/desktop/scripts/windows/medesk-win-x64-1.7.6.7.exe' -Destination $release
           Copy-Item 'apps/desktop/scripts/windows/SHA256SUMS.txt' -Destination $release
           Copy-Item 'scripts/medesk/check-headless.ps1' -Destination $release
           Copy-Item 'deskflow-1.26.0-corresponding-source.tar.gz' -Destination $release
 
       - uses: actions/upload-artifact@v7
         with:
-          name: medesk-windows-x64-1.7.6.7-custom
+          name: medesk-windows-x64-1.7.6.7-custombuild
           if-no-files-found: error
           path: windows-release/
