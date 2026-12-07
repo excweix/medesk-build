@@ -1,0 +1,141 @@
+name: Build medesk Windows x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Prepare pinned medesk source
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'medesk-patch-v9.zip'
+          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Upload medesk-patch-v9.zip to the repository root without extracting it.' }
+          $patchDir = Join-Path $env:RUNNER_TEMP 'medesk-patch-input'
+          Expand-Archive -LiteralPath $archive -DestinationPath $patchDir -Force
+          $patch = Join-Path $patchDir 'medesk-v1.7.6.7.patch'
+          if (!(Test-Path -LiteralPath $patch -PathType Leaf)) { throw 'medesk-v1.7.6.7.patch is missing inside medesk-patch-v9.zip.' }
+          if ((Get-FileHash -Algorithm SHA256 $patch).Hash -ne '8442d7e77e1fe37ccc4c45a4da198a8f83bbc84d1a083936708c647985ef3c56') {
+            throw 'Patch checksum mismatch inside ZIP. Use the original medesk-patch-v9.zip.'
+          }
+          git -c core.autocrlf=false clone --depth 1 --branch v1.7.6-20261112 https://github.com/kunkundi/crossdesk.git medesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C medesk rev-parse HEAD).Trim() -ne '5f526cd70e48818ee98d153c54c08d4ce95f463b') {
+            throw 'CrossDesk upstream revision mismatch'
+          }
+          git -C medesk apply --check $patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C medesk apply $patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C medesk submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C medesk/deps/submodules/minirtc rev-parse HEAD).Trim() -ne '9b1acc206b84ad8f31b9466a213ea6777ca8aa18') {
+            throw 'MiniRTC revision mismatch'
+          }
+
+          $vddArchive = Join-Path $patchDir 'VirtualDisplayDriver-x64.Driver.Only.zip'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $vddArchive).Hash -ne 'cbd79708437d8b431343f602e48cc80806f6d0238930adaa5e0f5ca26c2f18ce') {
+            throw 'Official VirtualDrivers 26.12.2 driver archive checksum mismatch.'
+          }
+          $vdd = Join-Path $env:GITHUB_WORKSPACE 'medesk/apps/desktop/scripts/windows/vdd-payload'
+          Expand-Archive -LiteralPath $vddArchive -DestinationPath $vdd -Force
+          $license = Join-Path $patchDir 'VDD-LICENSE'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $license).Hash -ne 'c2285c867ddc9b88f43b4f8fa2c77a9eec66207166c1217b37353a2ccd62ac03') {
+            throw 'VirtualDrivers license checksum mismatch.'
+          }
+          Copy-Item -LiteralPath $license -Destination $vdd
+
+      - name: Stage pinned Deskflow portable engine and corresponding source
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'deskflow-1.26.0-win-x64-portable.7z'
+          Invoke-WebRequest -Uri 'https://github.com/deskflow/deskflow/releases/download/v1.26.0/deskflow-1.26.0-win-x64-portable.7z' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne 'dfcde2bb5ae8ab50af89a431c0d0bd52ae3273757eeeea1fbfae256edabba6ff') {
+            throw 'Deskflow engine checksum mismatch.'
+          }
+          $stage = Join-Path $env:RUNNER_TEMP 'medesk-deskflow'
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (!(Test-Path $sevenZip)) { throw '7-Zip not found on Windows runner.' }
+          & $sevenZip x -y "-o$stage" $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $engine = Join-Path $stage 'deskflow-1.26.0-win-x64-portable'
+          foreach ($f in @('deskflow-core.exe','Qt6Core.dll','plugins/platforms/qwindows.dll','settings/Deskflow.conf','LICENSE','LICENSE_EXCEPTION')) {
+            if (!(Test-Path (Join-Path $engine $f) -PathType Leaf)) { throw "Missing Deskflow file: $f" }
+          }
+          $payload = Join-Path $env:GITHUB_WORKSPACE 'medesk/apps/desktop/scripts/windows/deskflow-payload'
+          Copy-Item -LiteralPath $engine -Destination $payload -Recurse
+          & (Join-Path $payload 'deskflow-core.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'deskflow-1.26.0-corresponding-source.tar.gz'
+          Invoke-WebRequest -Uri 'https://codeload.github.com/deskflow/deskflow/tar.gz/760e3b99b00053647a96b405276bf614bd860075' -OutFile $source
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne 'efc31398ad2a02d9abf94ef4f7b5215293eac5a9c08b568803a4aa9395097fb9') {
+            throw 'Deskflow corresponding source checksum mismatch.'
+          }
+
+      - uses: ./medesk/.github/actions/ensure-xmake
+        with:
+          minimum-version: '3.1.1'
+
+      - name: Compile medesk and Windows service
+        working-directory: medesk
+        shell: pwsh
+        run: |
+          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=1.7.6.7 --CROSSDESK_PORTABLE=false --USE_CUDA=false -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy medesk_unified_trust_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake run medesk_unified_trust_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy deskflow_profile_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake run deskflow_profile_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = 'build/windows/x64/release'
+          foreach ($file in @('medesk.exe','medesk_service.exe','medesk_session_helper.exe','medesk_updater.exe','medesk_privacy_cursor_helper.exe','medesk_privacy_window.dll','slint_cpp.dll')) {
+            if (!(Test-Path (Join-Path $release $file))) { throw "Missing Windows output: $file" }
+          }
+          if (Test-Path (Join-Path $release 'usbmmidd_v2')) { throw 'Unexpected Amyuni payload' }
+
+      - name: Package installer and SHA-256
+        working-directory: medesk/apps/desktop/scripts/windows
+        shell: pwsh
+        run: |
+          $compiler = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          $nsis = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe' }
+          if (!(Test-Path $nsis)) { throw 'NSIS not found on Windows runner.' }
+          $entry = '!addplugindir /x86-unicode "."'
+          $original = Get-Content -LiteralPath 'nsis_script.nsi' -Raw
+          [IO.File]::WriteAllText((Join-Path $PWD 'nsis_script.nsi'), $entry + "`r`n" + $original, [Text.UTF8Encoding]::new($false))
+          & $nsis /V3 /INPUTCHARSET UTF8 /DVERSION=1.7.6.7 /DVERSION_NUMERIC=1.7.6.7 /DMEDESK_WITH_VDD /DMEDESK_WITH_DESKFLOW nsis_script.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = 'medesk-win-x64-1.7.6.7.exe'
+          if (!(Test-Path $output)) { throw 'Installer was not created.' }
+          $hash = (Get-FileHash -Algorithm SHA256 $output).Hash.ToLowerInvariant()
+          "$hash  $output" | Set-Content SHA256SUMS.txt -Encoding ascii
+
+      - name: Prepare flat release downloads
+        shell: pwsh
+        run: |
+          $release = Join-Path $env:GITHUB_WORKSPACE 'windows-release'
+          New-Item -ItemType Directory -Path $release -Force | Out-Null
+          Copy-Item 'medesk/apps/desktop/scripts/windows/medesk-win-x64-1.7.6.7.exe' -Destination $release
+          Copy-Item 'medesk/apps/desktop/scripts/windows/SHA256SUMS.txt' -Destination $release
+          Copy-Item 'medesk/scripts/medesk/check-headless.ps1' -Destination $release
+          Copy-Item 'deskflow-1.26.0-corresponding-source.tar.gz' -Destination $release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: medesk-windows-x64-1.7.6.7
+          if-no-files-found: error
+          path: windows-release/
