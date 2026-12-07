@@ -1,0 +1,47 @@
+name: Build medesk Windows x64 installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [medesk]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      MEDESK_VERSION: "1.7.6"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: "3.1.1"
+      - name: Build installed Windows Release
+        shell: pwsh
+        run: |
+          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=$env:MEDESK_VERSION --CROSSDESK_PORTABLE=false --USE_CUDA=false -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root = 'build/windows/x64/release'
+          foreach ($name in @('medesk.exe', 'medesk_service.exe', 'medesk_session_helper.exe')) {
+            if (!(Test-Path (Join-Path $root $name))) { throw "Missing Windows output: $name" }
+          }
+          if (Test-Path (Join-Path $root 'usbmmidd_v2')) { throw "Unexpected Amyuni payload" }
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (!(Test-Path "$nsis\makensis.exe")) { throw 'NSIS is missing' }
+          $env:Path = "$nsis;$env:Path"
+          Copy-Item apps/desktop/scripts/windows/nsProcess.dll "$nsis\Plugins\x86-unicode\nsProcess.dll" -Force
+          ./apps/desktop/scripts/windows/pkg_x64.ps1 $env:MEDESK_VERSION
+      - uses: actions/upload-artifact@v7
+        with:
+          name: medesk-windows-x64
+          path: apps/desktop/scripts/windows/medesk-win-x64-*.exe
+          if-no-files-found: error

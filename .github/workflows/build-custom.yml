@@ -1,0 +1,122 @@
+name: Build medesk Windows x64 (custom source)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Stage VDD driver payload from pinned archive
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'medesk-patch-v9.zip'
+          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'medesk-patch-v9.zip is required at repository root for the VDD payload.' }
+          $patchDir = Join-Path $env:RUNNER_TEMP 'medesk-patch-input'
+          Expand-Archive -LiteralPath $archive -DestinationPath $patchDir -Force
+          $vddArchive = Join-Path $patchDir 'VirtualDisplayDriver-x64.Driver.Only.zip'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $vddArchive).Hash -ne 'cbd79708437d8b431343f602e48cc80806f6d0238930adaa5e0f5ca26c2f18ce') {
+            throw 'Official VirtualDrivers 26.12.2 driver archive checksum mismatch.'
+          }
+          $vdd = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/scripts/windows/vdd-payload'
+          New-Item -ItemType Directory -Path $vdd -Force | Out-Null
+          Expand-Archive -LiteralPath $vddArchive -DestinationPath $vdd -Force
+          $license = Join-Path $patchDir 'VDD-LICENSE'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $license).Hash -ne 'c2285c867ddc9b88f43b4f8fa2c77a9eec66207166c1217b37353a2ccd62ac03') {
+            throw 'VirtualDrivers license checksum mismatch.'
+          }
+          Copy-Item -LiteralPath $license -Destination $vdd
+
+      - name: Stage pinned Deskflow portable engine and corresponding source
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'deskflow-1.26.0-win-x64-portable.7z'
+          Invoke-WebRequest -Uri 'https://github.com/deskflow/deskflow/releases/download/v1.26.0/deskflow-1.26.0-win-x64-portable.7z' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne 'dfcde2bb5ae8ab50af89a431c0d0bd52ae3273757eeeea1fbfae256edabba6ff') {
+            throw 'Deskflow engine checksum mismatch.'
+          }
+          $stage = Join-Path $env:RUNNER_TEMP 'medesk-deskflow'
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (!(Test-Path $sevenZip)) { throw '7-Zip not found on Windows runner.' }
+          & $sevenZip x -y "-o$stage" $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $engine = Join-Path $stage 'deskflow-1.26.0-win-x64-portable'
+          foreach ($f in @('deskflow-core.exe','Qt6Core.dll','plugins/platforms/qwindows.dll','settings/Deskflow.conf','LICENSE','LICENSE_EXCEPTION')) {
+            if (!(Test-Path (Join-Path $engine $f) -PathType Leaf)) { throw "Missing Deskflow file: $f" }
+          }
+          $payload = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/scripts/windows/deskflow-payload'
+          Copy-Item -LiteralPath $engine -Destination $payload -Recurse
+          & (Join-Path $payload 'deskflow-core.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $source = Join-Path $env:GITHUB_WORKSPACE 'deskflow-1.26.0-corresponding-source.tar.gz'
+          Invoke-WebRequest -Uri 'https://codeload.github.com/deskflow/deskflow/tar.gz/760e3b99b00053647a96b405276bf614bd860075' -OutFile $source
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne 'efc31398ad2a02d9abf94ef4f7b5215293eac5a9c08b568803a4aa9395097fb9') {
+            throw 'Deskflow corresponding source checksum mismatch.'
+          }
+
+      - uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: '3.1.1'
+
+      - name: Cache xmake packages
+        uses: actions/cache@v4
+        with:
+          path: C:/Users/runneradmin/.xmake
+          key: xmake-pkgs-${{ runner.os }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**') }}
+          restore-keys: |
+            xmake-pkgs-${{ runner.os }}-
+
+      - name: Compile medesk and Windows service
+        shell: pwsh
+        run: |
+          xmake f -p windows -a x64 -m release --CROSSDESK_VERSION=1.7.6.7 --CROSSDESK_PORTABLE=false --USE_CUDA=false -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # 自检目标不参与安装包，跳过以缩短每次构建时间
+          xmake b -y crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = 'build/windows/x64/release'
+          foreach ($file in @('medesk.exe','medesk_service.exe','medesk_session_helper.exe','medesk_updater.exe','medesk_privacy_cursor_helper.exe','medesk_privacy_window.dll','slint_cpp.dll')) {
+            if (!(Test-Path (Join-Path $release $file))) { throw "Missing Windows output: $file" }
+          }
+          if (Test-Path (Join-Path $release 'usbmmidd_v2')) { throw 'Unexpected Amyuni payload' }
+
+      - name: Package installer and SHA-256
+        working-directory: apps/desktop/scripts/windows
+        shell: pwsh
+        run: |
+          $compiler = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          $nsis = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe' }
+          if (!(Test-Path $nsis)) { throw 'NSIS not found on Windows runner.' }
+          $entry = '!addplugindir /x86-unicode "."'
+          $original = Get-Content -LiteralPath 'nsis_script.nsi' -Raw
+          [IO.File]::WriteAllText((Join-Path $PWD 'nsis_script.nsi'), $entry + "`r`n" + $original, [Text.UTF8Encoding]::new($false))
+          & $nsis /V3 /INPUTCHARSET UTF8 /DVERSION=1.7.6.7 /DVERSION_NUMERIC=1.7.6.7 /DMEDESK_WITH_VDD /DMEDESK_WITH_DESKFLOW nsis_script.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = 'medesk-win-x64-1.7.6.7.exe'
+          if (!(Test-Path $output)) { throw 'Installer was not created.' }
+          $hash = (Get-FileHash -Algorithm SHA256 $output).Hash.ToLowerInvariant()
+          "$hash  $output" | Set-Content SHA256SUMS.txt -Encoding ascii
+
+      - name: Prepare flat release downloads
+        shell: pwsh
+        run: |
+          $release = Join-Path $env:GITHUB_WORKSPACE 'windows-release'
+          New-Item -ItemType Directory -Path $release -Force | Out-Null
+          Copy-Item 'apps/desktop/scripts/windows/medesk-win-x64-1.7.6.7.exe' -Destination $release
+          Copy-Item 'apps/desktop/scripts/windows/SHA256SUMS.txt' -Destination $release
+          Copy-Item 'scripts/medesk/check-headless.ps1' -Destination $release
+          Copy-Item 'deskflow-1.26.0-corresponding-source.tar.gz' -Destination $release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: medesk-windows-x64-1.7.6.7-custombuild
+          if-no-files-found: error
+          path: windows-release/
