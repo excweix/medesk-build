@@ -40,8 +40,8 @@ export global TrustStrings {
     in property <string> revoke-share: "Revoke sharing";
     in property <string> receive-share: "Receive input";
     in property <string> enrollment-request: "Copy enrollment request";
-    in property <string> enrollment-issue: "Issue ID-only pairing code";
-    in property <string> enrollment-help: "Copy the request on the controller. On the host, verify the fingerprint, add the controller, enable trusted-only mode, then paste its request again and issue the code. Import that code on the controller.";
+    in property <string> enrollment-issue: "Issue pairing code";
+    in property <string> enrollment-help: "Copy the request on the controller. On the host, verify the fingerprint, choose permissions and issue. Import the code on the controller. A paired device then connects over LAN or the Internet without typing the host password.";
 }
 
 component FingerprintBlock inherits Rectangle {

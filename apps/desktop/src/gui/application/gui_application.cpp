@@ -2648,6 +2648,7 @@ void GuiApplication::Tick() {
   }
   HandleConnectionStatusChange();
 #ifdef _WIN32
+  TickDeskflowPairing();
   TickDeskflow();
 #endif
   HandlePendingPresenceProbe();
@@ -3557,8 +3558,12 @@ void GuiApplication::SyncConnectionDialog() {
   dialog->set_connection_validating(auth.validating);
   if (password_required && !auth.validating &&
       !ui_->connection_password_initialized) {
-    dialog->set_connection_password(props->remember_password_ ? "" : props->remote_password_);
-    dialog->set_connection_remember_password(false);
+    // Show the password currently in use, including one loaded from the
+    // credential store, so a retry never starts from an empty field.
+    dialog->set_connection_password(props->remote_password_);
+    // Preserve the caller's choice instead of clearing it on every prompt.
+    // A rejected saved password is reset to false before this point.
+    dialog->set_connection_remember_password(props->remember_password_);
     ui_->connection_password_initialized = true;
   } else if (!password_required) {
     ui_->connection_password_initialized = false;
@@ -4422,12 +4427,17 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
             return;
           }
         }
-        const bool cloud = desktop && config_center_->IsTrustedDevicesOnly() &&
-            !config_center_->MedeskConfirmEachTime() && !config_center_->IsSelfHosted() &&
+        // A paired device is trusted for both paths whenever the host has a
+        // cloud identity. The grant carries the host password encrypted to
+        // that device's key, so later Internet connections need no prompt.
+        // Trusted-only mode stays the switch that rejects unknown controllers
+        // at connect time; it is no longer a precondition for password-free
+        // access by an explicitly approved device.
+        const bool cloud = desktop && !config_center_->IsSelfHosted() &&
             signal_connected_ && std::strlen(client_id_) == 9;
-        if (desktop && (config_center_->MedeskConfirmEachTime() || (!cloud && !endpoint))) {
-          code_error("请关闭每次手输密码，启用内网直连；互联网免输密码还需启用仅允许可信设备和默认服务器。",
-                     "Enable LAN and turn off manual-only mode. Internet enrollment also needs trusted-only mode and the default server.");
+        if (desktop && !cloud && !endpoint) {
+          code_error("请启用内网直连，或等待信令服务连接后再签发。",
+                     "Enable LAN, or wait for the signaling service before issuing.");
           return;
         }
 
@@ -4440,7 +4450,7 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
           std::lock_guard lock(password_change_mutex_);
           if (password_change_pending_ || credential_recovery_in_progress_ ||
               identity.size() != 16 || identity[9] != '@' || identity.substr(0, 9) != client_id_) {
-            code_error("设备密码正在更新，请稍后。", "Wait for the password update.");
+            code_error("设备身份尚未就绪，请稍后重试。", "The device identity is not ready; try again shortly.");
             return;
           }
         }
@@ -4504,10 +4514,10 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
           const bool correct_server = !config_center_->IsSelfHosted() &&
               grant->server_host == config_center_->GetDefaultServerHost() &&
               grant->server_port == static_cast<unsigned>(config_center_->GetDefaultSignalServerPort());
-          if ((cloud && (!correct_server || config_center_->MedeskConfirmEachTime())) ||
+          if ((cloud && !correct_server) ||
               host.public_key == trusted_devices_->PublicKey()) {
-            code_error("请使用默认服务器并关闭「每次连接手输密码」后导入。",
-                       "Use the default server and turn off manual-password-only mode before importing.");
+            code_error("此配对码不属于当前默认服务器，或指向本机。",
+                       "This pairing code is for another server, or points at this device.");
             return;
           }
           const auto saved = trusted_devices_->Find(host.public_key);
@@ -4540,8 +4550,10 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
             code_error("无法登记被控设备。", "Could not add the host to trusted devices.");
             return;
           }
-          if (trusted_devices_->Find(host.public_key) != host ||
-              (cloud && !MedeskSaveCredential(host.device_id, grant->password))) {
+          // Pairing only authorizes the device. The connection password stays
+          // a user decision: it is asked once and remembered only when
+          // "remember password" is selected on that connection.
+          if (trusted_devices_->Find(host.public_key) != host) {
             code_notice("设备已登记；若服务正在同步，请稍后再导入配对码。",
                         "If the service is synchronizing, wait and import the pairing code again.");
             return;
@@ -5324,6 +5336,80 @@ bool GuiApplication::RemoteDesktopBusy() {
   return !ConnectedControllers().empty();
 }
 
+void GuiApplication::TickDeskflowPairing() {
+  if (!deskflow_ || !deskflow_->available() || !lan_ || !trusted_devices_)
+    return;
+  std::string pin;
+  try {
+    pin = deskflow_->fingerprint();
+  } catch (const std::exception& error) {
+    LOG_WARN("Cannot read the keyboard sharing identity: {}", error.what());
+    return;
+  }
+  const std::string device_id = std::strlen(client_id_) == 9 ? client_id_ : "";
+  if (device_id.empty()) return;
+
+  const auto build = [&](const std::string& peer_address) {
+    std::string address = peer_address;
+    if (address.rfind("::ffff:", 0) == 0) address.erase(0, 7);
+    const auto local_ip = DeskflowRuntime::LocalAddress(address);
+    if (local_ip.empty()) return std::string{};
+    const TrustedDevices::LocalEndpoint endpoint{
+        local_ip, lan_->identity().id(), lan_->identity().CertificateFingerprint(),
+        pin, lan_->PortFor(local_ip)};
+    if (!endpoint) return std::string{};
+    const nlohmann::json message{
+        {"type", "deskflow_pair"},
+        {"version", 1},
+        {"device", {{"public_key", trusted_devices_->PublicKey()},
+                    {"device_id", device_id},
+                    {"name", GetHostName()}}},
+        {"endpoint", endpoint.ToJson()}};
+    return message.dump();
+  };
+
+  std::vector<std::shared_ptr<RemoteSession>> viewers;
+  std::vector<std::pair<std::string, std::shared_ptr<lan::Session>>> controllers;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    for (const auto& [_, props] : remote_sessions_) {
+      if (!props || props->closing_ || !props->lan_session_ ||
+          !props->connection_established_ || props->deskflow_pair_sent_ ||
+          !props->peer_)
+        continue;
+      viewers.push_back(props);
+    }
+    for (const auto& [_, entry] : lan_controllers_) {
+      if (!entry.session || entry.session->phase != lan::Session::Connected ||
+          !entry.session->peer || entry.session->session_id.empty())
+        continue;
+      if (deskflow_paired_sessions_.count(entry.session->session_id)) continue;
+      controllers.emplace_back(entry.session->session_id, entry.session);
+    }
+  }
+
+  for (const auto& props : viewers) {
+    const auto& session = props->lan_session_;
+    const auto address = session->incoming
+        ? (session->channel ? session->channel->remote_address : std::string{})
+        : session->target.address;
+    const auto text = build(address);
+    if (text.empty()) continue;
+    if (MiniRtcSendReliableDataFrame(props->peer_, text.data(), text.size(),
+                                     props->control_data_label_.c_str()) == 0)
+      props->deskflow_pair_sent_ = true;
+  }
+  for (const auto& [id, session] : controllers) {
+    const auto address =
+        session->channel ? session->channel->remote_address : std::string{};
+    const auto text = build(address);
+    if (text.empty()) continue;
+    if (MiniRtcSendReliableDataFrame(session->peer, text.data(), text.size(),
+                                     control_data_label_.c_str()) == 0)
+      deskflow_paired_sessions_.insert(id);
+  }
+}
+
 void GuiApplication::TickDeskflow() {
   if (!ui_ || !deskflow_) return;
   auto& main = ui_->main;
@@ -5371,8 +5457,8 @@ void GuiApplication::DeskflowAction(const std::string& action, const std::string
     if (!trusted) {
       main->set_trusted_devices_open(true);
       main->set_trusted_devices_notice(UiText(t(
-          "请先在可信设备里授权键鼠共享。若有多台，可点对应条目的「接收键鼠」。",
-          "Grant sharing in Trusted devices. Select Receive input on the intended device if there are multiple.")));
+          "请先用远程桌面连接这台设备一次。连接成功后即可直接使用键鼠共享。",
+          "Connect to this computer with remote desktop once; keyboard sharing then needs no pairing.")));
       SyncTrustedDevices();
       return;
     }
@@ -5420,7 +5506,7 @@ void GuiApplication::DeskflowAction(const std::string& action, const std::string
     deskflow_receiving_ = receive;
     main->set_deskflow_running(true);
     main->set_deskflow_active_device(UiText(deskflow_active_device_));
-    main->set_deskflow_status(UiText(t("键鼠共享已启动，仅接受配对设备", "Sharing started; paired computer only")));
+    main->set_deskflow_status(UiText(t("键鼠共享已启动，仅接受已授权设备", "Sharing started; authorized computers only")));
     main->set_deskflow_open(false);
   } catch (const std::exception& error) {
     if (!main->get_deskflow_open()) main->set_offline_warning(UiText(error.what()));
@@ -5531,22 +5617,24 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
                 ? "设备不在当前内网，请检查网络。" : "This device is not on the current LAN."));
         return;
       }
-      // Trusted devices use the credential imported with the unified pairing
-      // grant; never ask for the host password again.
+      // Trusted devices normally use the credential delivered with the
+      // unified pairing grant. An older grant may predate it: ask once, then
+      // keep the accepted password so later connections stay password-free.
       const auto saved = MedeskReadCredential(remote_id);
       if (!saved.empty()) {
         ConnectTo(remote_id, saved.c_str(), true);
         return;
       }
-      ui_->main->set_offline_warning(UiText(localization_language_index_ == 0 || localization_language_index_ == 3
-              ? "这台设备的配对凭证缺失，请重新导入配对码。" : "This device’s pairing credential is missing; import the pairing code again."));
+      ConnectTo(remote_id, "", true);
       return;
     }
   }
 #endif
 
+  // A saved credential connects directly; otherwise the prompt defaults to
+  // "remember password" so the password is typed once per device.
   const auto saved = MedeskReadCredential(remote_id);
-  ConnectTo(remote_id, saved.c_str(), !saved.empty());
+  ConnectTo(remote_id, saved.c_str(), true);
 }
 
 void GuiApplication::SelectStreamTab(int index) {

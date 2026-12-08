@@ -121,6 +121,8 @@ struct RemoteSession {
   bool streaming_ = false;
   bool p2p_mode_ = true;
   bool remember_password_ = false;
+  // LAN only: the signed endpoint was already exchanged for keyboard sharing.
+  bool deskflow_pair_sent_ = false;
   char remote_password_[7] = "";
   ConnectionAuthState connection_auth_;
   // Reused across frames by the decode callback thread when a CPU NV12

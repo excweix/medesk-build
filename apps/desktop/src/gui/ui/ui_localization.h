@@ -79,8 +79,8 @@ inline int ApplyMainWindowStrings(
   trust.set_enrollment_request(Text(trust_cn ? "复制申请码" : "Copy pairing request"));
   trust.set_enrollment_issue(Text(trust_cn ? "授权并签发" : "Approve and issue"));
   trust.set_enrollment_help(Text(trust_cn
-      ? "主控复制申请码；被控核对指纹，勾选权限并签发；主控导入。内网配对不用登录服务器。"
-      : "Copy the request on the controller. Verify it on the host, choose permissions and issue. Import on the controller. LAN pairing works offline."));
+      ? "主控复制申请码；被控核对指纹、勾选权限并签发；主控导入。配对只负责授权与「仅允许信任设备」，连接时仍需密码，勾选「记住密码」后只需输入一次。"
+      : "Copy the request on the controller, verify it on the host, choose permissions and issue, then import on the controller. Pairing only grants access and drives \"trusted devices only\"; the host password is still requested, and \"remember password\" keeps it to one entry."));
 
   trust.set_empty(Text(localization::Literal("暂无可信设备", language)));
   trust.set_candidates(Text(localization::Literal("可添加的已连接设备", language)));

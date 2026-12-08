@@ -320,7 +320,10 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
   std::string remote_id = handler->ConnectionKey(user_id, user_id_size);
   if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) runtime->transfers_.Connected(handler, remote_id);
   else if (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected || status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
-           status == MiniRtcConnectionStatus::MiniRtcConnectionClosed) runtime->transfers_.Cancel(handler, remote_id);
+           status == MiniRtcConnectionStatus::MiniRtcConnectionClosed) {
+    runtime->transfers_.Cancel(handler, remote_id);
+    runtime->clipboard_files_.Cancel(handler, remote_id);
+  }
   std::shared_ptr<GuiRuntime::RemoteSession> props;
   {
     std::shared_lock lock(runtime->remote_sessions_mutex_);

@@ -20,7 +20,10 @@ void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
   MiniRtcAddDataStream(peer, data_label_.c_str(), false);
   for (const auto& label :
        {mouse_label_, keyboard_label_, control_data_label_, file_label_,
-        file_feedback_label_, clipboard_label_})
+        file_feedback_label_, clipboard_label_,
+        std::string(clipboard_files::kControlStream),
+        std::string(clipboard_files::kFileStream),
+        std::string(clipboard_files::kFeedbackStream)})
     MiniRtcAddDataStream(peer, label.c_str(), true);
 }
 void GuiRuntime::InitializeLan() {
@@ -44,7 +47,9 @@ void GuiRuntime::InitializeLan() {
   };
 #ifdef _WIN32
   hooks.still_trusted = [this](const std::string& key, bool incoming, const std::string& address) {
-    if (!trusted_devices_ || config_center_->MedeskConfirmEachTime() || !lan_ || lan_stopping_) return false;
+    // An enrolled device is authorized independently of the "ask every time"
+    // policy, which only governs ordinary password logins.
+    if (!trusted_devices_ || !lan_ || lan_stopping_) return false;
     const auto device = trusted_devices_->Find(key);
     // The signed device record pins the expected local endpoint. No public
     // certificate, gateway/VPN fallback, or manually remembered password is accepted here.

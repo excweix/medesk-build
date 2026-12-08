@@ -1,5 +1,6 @@
 #include "runtime/gui_runtime.h"
 
+#include "features/input/deskflow_profile.h"
 #include "platform.h"
 #include "rd_log.h"
 #ifdef _WIN32
@@ -17,7 +18,6 @@ std::string GuiRuntime::MedeskCredentialTarget(const std::string& device_id) con
     if (!key.empty()) return {};  // Ambiguous ID: fail closed.
     key = entry.public_key;
   }
-  if (key.empty()) return {};
   const bool self_hosted = config_center_->IsSelfHosted();
   const std::string host = self_hosted ? config_center_->GetSignalServerHost()
                                        : config_center_->GetDefaultServerHost();
@@ -37,9 +37,10 @@ std::string GuiRuntime::MedeskCredentialTarget(const std::string& device_id) con
 
 std::string GuiRuntime::MedeskReadCredential(const std::string& device_id) const {
 #ifdef _WIN32
-  if (config_center_->MedeskConfirmEachTime()) return {};
   const auto target = MedeskCredentialTarget(device_id);
   if (target.empty()) return {};
+  // "Remember password" is an explicit per-device choice. The ask-every-time
+  // policy must not silently empty a credential the user asked us to keep.
   const std::wstring wide(target.begin(), target.end());
   PCREDENTIALW credential = nullptr;
   if (!CredReadW(wide.c_str(), CRED_TYPE_GENERIC, 0, &credential)) return {};
@@ -62,8 +63,8 @@ std::string GuiRuntime::MedeskReadCredential(const std::string& device_id) const
 bool GuiRuntime::MedeskSaveCredential(const std::string& device_id,
                                      const std::string& password) const {
 #ifdef _WIN32
-  if (config_center_->MedeskConfirmEachTime() || password.empty() ||
-      password.size() > 6 || password.find('\0') != std::string::npos) return false;
+  if (password.empty() || password.size() > 6 ||
+      password.find('\0') != std::string::npos) return false;
   const auto target = MedeskCredentialTarget(device_id);
   if (target.empty()) return false;
   std::wstring wide(target.begin(), target.end());
@@ -291,6 +292,62 @@ bool GuiRuntime::AddTrustedDevice(const TrustedDevices::Device& device) {
   // must not leave the in-memory trust list behind its own on-disk state.
   return PublishSharedIdentity();
 }
+bool GuiRuntime::HandleDeskflowPairMessage(const std::string& remote_id,
+                                           const char* data, size_t size) {
+  if (!data || size < 2 || size > 8192) return false;
+  auto message = nlohmann::json::parse(data, data + size, nullptr, false);
+  if (!message.is_object() ||
+      message.value("type", nlohmann::json{}) != "deskflow_pair")
+    return false;
+#ifdef _WIN32
+  try {
+    if (message.value("version", 0) != 1) return true;
+    const auto props = FindRemoteSession(remote_id);
+    if (!props || props->closing_ || !props->lan_session_) return true;
+    const auto& session = props->lan_session_;
+    std::string peer_address = session->incoming
+        ? (session->channel ? session->channel->remote_address : std::string{})
+        : session->target.address;
+    if (peer_address.rfind("::ffff:", 0) == 0) peer_address.erase(0, 7);
+    auto endpoint = TrustedDevices::LocalEndpoint::FromJson(message.at("endpoint"));
+    if (!endpoint) return true;
+    // The address this session actually reached always wins over the claim,
+    // which keeps multi-homed hosts reachable without trusting a self-report.
+    if (!peer_address.empty() && deskflow_share::PrivateV4(peer_address))
+      endpoint.ip = peer_address;
+    TrustedDevices::Device device;
+    const auto& identity = message.at("device");
+    device.public_key = identity.at("public_key").get<std::string>();
+    device.device_id = identity.at("device_id").get<std::string>();
+    device.name = identity.at("name").get<std::string>();
+    device.desktop_in = device.desktop_out = true;
+    device.lan_desktop_in = device.lan_desktop_out = true;
+    device.share_in = device.share_out = true;
+    device.endpoint = endpoint;
+    if (trusted_devices_) {
+      const auto existing = trusted_devices_->Find(device.public_key);
+      if (existing) {
+        // A paired record keeps the permissions the user chose there.
+        if (existing->endpoint) return true;
+        auto updated = *existing;
+        updated.endpoint = endpoint;
+        AddTrustedDevice(updated);
+        return true;
+      }
+    }
+    if (AddTrustedDevice(device)) {
+      LOG_INFO("Keyboard sharing authorized by the authenticated LAN connection");
+    }
+  } catch (const std::exception& error) {
+    LOG_WARN("Ignored invalid keyboard sharing pairing: {}", error.what());
+  }
+  return true;
+#else
+  (void)remote_id;
+  return true;
+#endif
+}
+
 bool GuiRuntime::RemoveTrustedDevice(const std::string& public_key) {
 #ifdef _WIN32
   if (managed_host_frontend_) return SendLocalHostCommand({{"op", "trust_remove"}, {"key", public_key}});

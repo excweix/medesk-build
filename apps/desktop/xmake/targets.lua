@@ -637,7 +637,8 @@ function setup_targets()
         add_deps("rd_log", "desktop_common", "crossdesk_wire")
         add_files("apps/desktop/src/tools/*.cpp")
         if is_os("windows") then
-            add_files("apps/desktop/src/platform/windows/clipboard.cpp")
+            add_files("apps/desktop/src/platform/windows/clipboard.cpp",
+                "apps/desktop/src/platform/windows/clipboard_virtual.cpp")
         elseif is_os("macosx") then
             add_files("apps/desktop/src/platform/macos/clipboard.mm")
         elseif is_os("linux") then

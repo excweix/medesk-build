@@ -50,6 +50,18 @@ bool Clipboard::HasText() {
   }
 }
 
+// File clipboard synchronization is Windows-only for now.
+bool Clipboard::HasFiles() { return false; }
+std::vector<std::string> Clipboard::GetFiles() { return {}; }
+bool Clipboard::SetFiles(const std::vector<std::string>&) { return false; }
+bool Clipboard::SetVirtualFiles(std::vector<VirtualFile>,
+                                VirtualFileReader,
+                                VirtualFileCloser) {
+  return false;
+}
+bool Clipboard::HasVirtualFiles() { return false; }
+void Clipboard::ClearVirtualFiles() {}
+
 namespace platform {
 
 void RunClipboardMonitor(int) {

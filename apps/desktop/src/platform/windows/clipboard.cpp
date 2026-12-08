@@ -1,8 +1,12 @@
 #include "clipboard.h"
 
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
+#include <cstring>
 #include <string>
+#include <vector>
 
 #include "platform/clipboard_backend.h"
 #include "rd_log.h"
@@ -94,6 +98,88 @@ bool Clipboard::HasText() {
                       IsClipboardFormatAvailable(CF_TEXT);
   CloseClipboard();
   return result;
+}
+
+bool Clipboard::HasFiles() {
+  if (!OpenClipboard(nullptr)) return false;
+  const bool result = IsClipboardFormatAvailable(CF_HDROP) != FALSE;
+  CloseClipboard();
+  return result;
+}
+
+std::vector<std::string> Clipboard::GetFiles() {
+  std::vector<std::string> files;
+  if (!OpenClipboard(nullptr)) return files;
+  if (HANDLE data = GetClipboardData(CF_HDROP)) {
+    const auto drop = static_cast<HDROP>(data);
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    for (UINT index = 0; index < count && index < 4096; ++index) {
+      const UINT length = DragQueryFileW(drop, index, nullptr, 0);
+      if (length == 0 || length > 32767) continue;
+      std::wstring path(static_cast<size_t>(length) + 1, L'\0');
+      if (DragQueryFileW(drop, index, path.data(), length + 1) == 0) continue;
+      path.resize(length);
+      const int size = WideCharToMultiByte(CP_UTF8, 0, path.c_str(),
+          static_cast<int>(path.size()), nullptr, 0, nullptr, nullptr);
+      if (size <= 0) continue;
+      std::string utf8(static_cast<size_t>(size), '\0');
+      WideCharToMultiByte(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()),
+          utf8.data(), size, nullptr, nullptr);
+      files.push_back(std::move(utf8));
+    }
+  }
+  CloseClipboard();
+  return files;
+}
+
+bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
+  std::wstring list;
+  size_t count = 0;
+  for (const auto& path : paths) {
+    if (path.empty() || count >= 4096) continue;
+    const int size = MultiByteToWideChar(CP_UTF8, 0, path.c_str(),
+        static_cast<int>(path.size()), nullptr, 0);
+    if (size <= 0) continue;
+    std::wstring wide(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()),
+        wide.data(), size);
+    list += wide;
+    list.push_back(L'\0');
+    ++count;
+  }
+  if (count == 0) return false;
+  list.push_back(L'\0');
+
+  const size_t bytes = sizeof(DROPFILES) + list.size() * sizeof(wchar_t);
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+  if (!memory) {
+    LOG_ERROR("Clipboard::SetFiles: failed to allocate memory");
+    return false;
+  }
+  auto* drop = static_cast<DROPFILES*>(GlobalLock(memory));
+  if (!drop) {
+    GlobalFree(memory);
+    return false;
+  }
+  drop->pFiles = sizeof(DROPFILES);
+  drop->fWide = TRUE;
+  std::memcpy(reinterpret_cast<char*>(drop) + sizeof(DROPFILES), list.data(),
+              list.size() * sizeof(wchar_t));
+  GlobalUnlock(memory);
+
+  if (!OpenClipboard(nullptr)) {
+    LOG_ERROR("Clipboard::SetFiles: failed to open clipboard");
+    GlobalFree(memory);
+    return false;
+  }
+  if (!EmptyClipboard() || !SetClipboardData(CF_HDROP, memory)) {
+    LOG_ERROR("Clipboard::SetFiles: failed to publish file list");
+    GlobalFree(memory);
+    CloseClipboard();
+    return false;
+  }
+  CloseClipboard();
+  return true;
 }
 
 namespace platform {

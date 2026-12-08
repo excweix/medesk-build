@@ -8,6 +8,7 @@
 #include <shared_mutex>
 #include <utility>
 
+#include "clipboard.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
 #include "web_clipboard_protocol.h"
@@ -305,6 +306,25 @@ void ClipboardController::HandleLocalUpdate() {
   if (!events_enabled_.load(std::memory_order_acquire)) {
     return;
   }
+#ifdef _WIN32
+  // Files copied on the other computer already sit on this clipboard as a
+  // virtual file group; leave that alone and do not treat it as text.
+  if (Clipboard::HasVirtualFiles()) {
+    last_text_.clear();
+    deferred_local_session_.reset();
+    return;
+  }
+  // A local file copy replaces the text clipboard. Announce the list so the
+  // other computer can fetch the files when it pastes them; nothing is sent
+  // right now.
+  const auto files = Clipboard::GetFiles();
+  if (!files.empty()) {
+    last_text_.clear();
+    deferred_local_session_.reset();
+    owner_.clipboard_files_.OfferLocalFiles(files);
+    return;
+  }
+#endif
   if (!SDL_HasClipboardText()) {
     last_text_.clear();
     deferred_local_session_.reset();

@@ -16,6 +16,7 @@
 
 #include "desktop_automation.h"
 #include "features/clipboard/clipboard_controller.h"
+#include "features/clipboard/clipboard_files.h"
 #include "features/devices/session_device_manager.h"
 #include "features/file_transfer/file_transfer_manager.h"
 #include "features/input/keyboard_controller.h"
@@ -133,6 +134,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ForgetControllerTrust(const std::string& remote_id, PeerEventHandler* events);
   bool HandleDeviceTrustMessage(const std::string& remote_id, PeerEventHandler* events,
                                const char* data, size_t size);
+  // LAN peers exchange their signed endpoint after a password-authenticated
+  // connection, so keyboard sharing needs no separate pairing step.
+  bool HandleDeskflowPairMessage(const std::string& remote_id, const char* data,
+                                 size_t size);
   void TickControllerTrust();
   std::optional<TrustedDevices::Device> VerifiedController(const std::string& remote_id);
   bool TrustController(const std::string& remote_id, const std::string& expected_key);
@@ -292,6 +297,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   uint32_t last_privacy_revision_ = 0;
   uint64_t last_privacy_status_tick_ = 0;
   ClipboardController clipboard_;
+  ClipboardFiles clipboard_files_;
   SessionDeviceManager devices_;
   FileTransferManager transfers_;
   SettingsManager settings_;
@@ -304,6 +310,7 @@ class GuiRuntime : protected gui_detail::GuiState {
 
  private:
   friend class ClipboardController;
+  friend class ClipboardFiles;
   friend class SessionDeviceManager;
   friend class FileTransferManager;
   friend class SettingsManager;

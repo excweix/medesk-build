@@ -136,6 +136,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
   const auto remote_id = handler->ConnectionKey(user_id, user_id_size);
   if (source_id == runtime->control_data_label_ &&
       runtime->HandleDeviceTrustMessage(remote_id, handler, data, size)) return;
+  if (source_id == runtime->control_data_label_ &&
+      runtime->HandleDeskflowPairMessage(remote_id, data, size)) return;
   const auto viewer = runtime->FindRemoteSession(remote_id);
   if (viewer && viewer->peer_events_.get() != handler) return;
   if (!viewer && !runtime->TrustedControllerAllowed(remote_id)) return;
@@ -149,6 +151,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
       (source_id == runtime->file_label_ ||
        source_id == runtime->file_feedback_label_ ||
        source_id == runtime->clipboard_label_ ||
+       source_id == clipboard_files::kControlStream ||
+       source_id == clipboard_files::kFileStream ||
+       source_id == clipboard_files::kFeedbackStream ||
        source_id == web_clipboard::kStream))
     return;
   // MiniRTC reports the browser's reliable control channel as data-stream.
@@ -177,6 +182,15 @@ void PeerEventHandler::OnReceiveDataBuffer(
     return;
   } else if (source_id == runtime->file_feedback_label_) {
     runtime->transfers_.HandleAck(data, size, handler, remote_id);
+    return;
+  } else if (source_id == clipboard_files::kControlStream) {
+    runtime->clipboard_files_.HandleControl(data, size, handler, remote_id);
+    return;
+  } else if (source_id == clipboard_files::kFileStream) {
+    runtime->clipboard_files_.HandleData(data, size, handler, remote_id);
+    return;
+  } else if (source_id == clipboard_files::kFeedbackStream) {
+    runtime->clipboard_files_.HandleFeedback(data, size, handler, remote_id);
     return;
   }
 

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -65,6 +66,9 @@ private:
   void TickLocalHost();
   void DeskflowAction(const std::string& action, const std::string& device);
   void TickDeskflow();
+  // Publish this computer's signing endpoint on authenticated LAN sessions.
+  void TickDeskflowPairing();
+  std::set<std::string> deskflow_paired_sessions_;
   bool RemoteDesktopBusy();
   TrustedDevices::LocalEndpoint PairingEndpoint(const std::string& peer_ip = {});
   std::string deskflow_active_key_;

@@ -80,6 +80,7 @@ GuiRuntime::~GuiRuntime() {
   if (windows_service_worker_) windows_service_worker_->Reset();
 #endif
   lan_.reset();
+  clipboard_files_.Shutdown();
   transfers_.Shutdown();
   WaitForSessionCleanup();
   RestoreHostDisplayResolutions(true);
@@ -394,6 +395,9 @@ int GuiRuntime::CreateConnectionPeer() {
     MiniRtcAddDataStream(peer_, file_label_.c_str(), true);
     MiniRtcAddDataStream(peer_, file_feedback_label_.c_str(), true);
     MiniRtcAddDataStream(peer_, clipboard_label_.c_str(), true);
+    MiniRtcAddDataStream(peer_, clipboard_files::kControlStream, true);
+    MiniRtcAddDataStream(peer_, clipboard_files::kFileStream, true);
+    MiniRtcAddDataStream(peer_, clipboard_files::kFeedbackStream, true);
     MiniRtcAddDataStream(peer_, web_clipboard::kStream, true);
     return 0;
   } else {

@@ -507,6 +507,7 @@ void GuiRuntime::CloseAllRemoteSessions() {
 
 void GuiRuntime::HandleSessionCleanup() {
   transfers_.Poll();
+  clipboard_files_.Poll();
   auto completed = [](std::future<void>& task) {
     if (!task.valid() || task.wait_for(std::chrono::seconds(0)) !=
                              std::future_status::ready) return false;
@@ -737,6 +738,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         MiniRtcAddDataStream(props->peer_, props->file_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->file_feedback_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->clipboard_label_.c_str(), true);
+        MiniRtcAddDataStream(props->peer_, clipboard_files::kControlStream, true);
+        MiniRtcAddDataStream(props->peer_, clipboard_files::kFileStream, true);
+        MiniRtcAddDataStream(props->peer_, clipboard_files::kFeedbackStream, true);
 
         props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
 
