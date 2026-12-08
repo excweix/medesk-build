@@ -1819,11 +1819,19 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_lan_message(UiText(lan_error_));
   });
   main->on_lan_saved_password([this, main](slint::SharedString address) {
-    const auto port = lan::ParsePort(std::string(main->get_lan_remote_port()));
-    if (std::string(address).empty()) return slint::SharedString{};
-    // Same key ConnectLan uses for an address without a signed identity.
-    const auto target = MedeskLanCredentialTarget(std::string(address) + ":" +
-                                                  std::to_string(port));
+    // Resolve the password from the endpoint lan-prepare-connect just
+    // normalised, never from the raw input: "10.0.0.5:52889" would otherwise
+    // turn into "10.0.0.5:52889:52889" and never match what ConnectLan stored.
+    std::string ip = std::string(main->get_lan_remote_address());
+    unsigned port = 52889;
+    try {
+      port = lan::ParsePort(std::string(main->get_lan_remote_port()));
+      if (ip.empty()) ip = lan::ParseEndpoint(Trim(std::string(address)), port).first;
+    } catch (const std::exception&) {
+      return slint::SharedString{};
+    }
+    if (ip.empty()) return slint::SharedString{};
+    const auto target = MedeskLanCredentialTarget(ip + ":" + std::to_string(port));
     return slint::SharedString(MedeskReadCredentialAt(target));
   });
   main->on_connect_requested(

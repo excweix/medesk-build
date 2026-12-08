@@ -430,9 +430,16 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           if (props->credential_target_.empty())
             runtime->MedeskSaveCredential(props->remote_id_,
                                           props->remote_password_);
-          else
+          else {
             runtime->MedeskSaveCredentialAt(props->credential_target_,
                                             props->remote_password_);
+            // Keep the endpoint alias in sync so a typed IP entry, a recent
+            // card and a device card all unlock the same peer.
+            if (!props->credential_endpoint_target_.empty() &&
+                props->credential_endpoint_target_ != props->credential_target_)
+              runtime->MedeskSaveCredentialAt(props->credential_endpoint_target_,
+                                              props->remote_password_);
+          }
         }
         if (!props->wall_managed_) runtime->start_keyboard_capturer_ = true;
         break;

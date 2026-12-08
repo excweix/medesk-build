@@ -144,9 +144,12 @@ void GuiRuntime::InitializeLan() {
     } else if (auto props = FindRemoteSession(session->key)) {
       // A rejected password must not be replayed from the credential store on
       // the next attempt; drop it and let the prompt ask again.
-      if (session->error == "InvalidCredentials" &&
-          !props->credential_target_.empty()) {
-        MedeskForgetCredentialAt(props->credential_target_);
+      if (session->error == "InvalidCredentials") {
+        if (!props->credential_target_.empty())
+          MedeskForgetCredentialAt(props->credential_target_);
+        if (!props->credential_endpoint_target_.empty() &&
+            props->credential_endpoint_target_ != props->credential_target_)
+          MedeskForgetCredentialAt(props->credential_endpoint_target_);
         std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
         props->remember_password_ = false;
       }
@@ -193,19 +196,36 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
     return;
   try {
     auto props = std::make_shared<RemoteSession>();
-    // LAN peers are keyed by their signed identity once known, otherwise by the
-    // endpoint that was typed. Either way "remember password" applies here too.
-    const std::string identity =
-        trusted ? std::string(trusted->endpoint.lan_id) : (address + ":" + std::to_string(port));
-    props->credential_target_ = MedeskLanCredentialTarget(identity);
-    if (!lan::ValidPassword(password) && !props->credential_target_.empty())
-      password = MedeskReadCredentialAt(props->credential_target_);
+    // Key the password by the endpoint the transport really dials. The raw
+    // input still carries an optional ":port" suffix, and the UI resolves the
+    // stored password from the normalised pair, so both sides must agree here.
+    const auto [endpoint_ip, endpoint_port] = lan::ParseEndpoint(address, port);
+    props->credential_endpoint_target_ = MedeskLanCredentialTarget(
+        endpoint_ip + ":" + std::to_string(endpoint_port));
+    // A signed LAN identity survives address changes, so prefer it; the
+    // endpoint stays as a fallback for peers first reached by a typed IP.
+    const std::string signed_identity =
+        trusted && !trusted->endpoint.lan_id.empty()
+            ? std::string(trusted->endpoint.lan_id)
+            : std::string{};
+    props->credential_target_ =
+        signed_identity.empty() ? props->credential_endpoint_target_
+                                : MedeskLanCredentialTarget(signed_identity);
+    // A signed handshake is password-free by contract (the host rejects a
+    // trust key combined with a password), so only the typed-IP path resolves
+    // a stored credential, and it always uses the endpoint key.
+    bool stored = false;
+    if (!trusted && !lan::ValidPassword(password)) {
+      password = MedeskReadCredentialAt(props->credential_endpoint_target_);
+      stored = lan::ValidPassword(password);
+    }
     if (lan::ValidPassword(password)) {
       const auto width = std::min(sizeof(props->remote_password_) - 1, password.size());
       std::memcpy(props->remote_password_, password.data(), width);
-      remember_password = true;
     }
-    props->remember_password_ = remember_password;
+    // A stored credential is already persistent; one typed into the prompt is
+    // only kept when "remember password" is still ticked.
+    props->remember_password_ = stored || remember_password;
     auto session = trusted
         ? lan_->Connect(address, port, password, trusted->public_key,
                         trusted->endpoint.lan_certificate, trusted->endpoint.lan_id)

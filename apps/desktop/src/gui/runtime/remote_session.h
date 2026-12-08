@@ -124,6 +124,9 @@ struct RemoteSession {
   // Credential Manager target used by this attempt. LAN peers are keyed by
   // their signed LAN identity instead of a cloud device ID.
   std::string credential_target_;
+  // LAN only: the same peer keyed by its normalised ip:port, so a password
+  // typed for an IP entry and one typed for a device card stay interchangeable.
+  std::string credential_endpoint_target_;
   // LAN only: the signed endpoint was already exchanged for keyboard sharing.
   bool deskflow_pair_sent_ = false;
   char remote_password_[7] = "";
