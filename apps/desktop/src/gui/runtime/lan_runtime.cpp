@@ -159,7 +159,7 @@ void GuiRuntime::InitializeLan() {
             MedeskForgetCredentialAt(props->credential_endpoint_target_);
           std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
           props->remember_password_ = false;
-        } else if (session->target.ip.size() >= 7) {
+        } else if (session->target.address.size() >= 7) {
           // The host is not enrolled (one-sided pairing) or refused the trust
           // proof: silently retry once with the password the host accepted
           // before, so a paired-but-not-enrolled peer stays password-free.
@@ -171,7 +171,7 @@ void GuiRuntime::InitializeLan() {
               props->credential_endpoint_target_ != props->credential_target_)
             stored = MedeskReadCredentialAt(props->credential_endpoint_target_);
           if (lan::ValidPassword(stored))
-            lan_trust_fallback_ = {session->target.ip, session->target.port,
+            lan_trust_fallback_ = {session->target.address, session->target.port,
                                    stored};
         }
       }
