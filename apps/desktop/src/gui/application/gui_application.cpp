@@ -4367,42 +4367,17 @@ void GuiApplication::PositionServerWindows() {
 
 void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
   const auto main = ui_->Window(gallery_window);
-#ifdef _WIN32
-  main->set_trust_enrollment_available(true);
-#endif
   main->on_trust_action([this, main](
       slint::SharedString action, slint::SharedString id, slint::SharedString key) {
-    const auto message = [this](const char* text) {
-      return UiText(localization::Literal(text, localization_language_index_));
-    };
-    const auto dual = [&](const char* zh, const char* en) {
-      return UiText(localization_language_index_ == 0 || localization_language_index_ == 3
-          ? zh : en);
-    };
-    const auto code_error = [&](const char* zh, const char* en) {
-      main->set_trusted_devices_error(dual(zh, en));
-    };
-    const auto code_notice = [&](const char* zh, const char* en) {
-      main->set_trusted_devices_notice(dual(zh, en));
-    };
-    const bool copying = action == "copy";
+    // Pairing itself is automatic now: a signed handshake or a live connection
+    // registers the peer, and the dialog only manages the resulting list.
     const auto set_error = [&](const char* text) {
-      if (copying) main->set_trust_copy_error(message(text));
-      else main->set_trusted_devices_error(message(text));
+      main->set_trusted_devices_error(
+          UiText(localization::Literal(text, localization_language_index_)));
     };
-    if (copying || action == "open" || action == "close") {
-      main->set_trust_copy_error("");
-      main->set_trust_copy_notice("");
-    }
-    if (!copying) {
-      main->set_trusted_devices_error("");
-      main->set_trusted_devices_notice("");
-    }
+    main->set_trusted_devices_error("");
+    main->set_trusted_devices_notice("");
     if (action == "open" || action == "close") {
-      // One pairing covers remote desktop and keyboard sharing; sharing is
-      // dropped below only when the LAN prerequisites are missing, so the
-      // dialog no longer asks the user to pick permissions.
-      main->set_trust_pairing_input("");
       SyncTrustedDevices();
       return;
     }
@@ -4410,251 +4385,8 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
       set_error("无法读取设备身份或可信列表，请修复后再启用。");
       return;
     }
-    if (action == "edit") {
-#ifdef _WIN32
-      const std::string input(main->get_trust_pairing_input());
-      if (auto request = TrustedDevices::ParseEnrollmentRequest(input))
-        main->set_trusted_devices_notice(UiText(
-            std::string(localization_language_index_ == 0 ? "请核对控制端指纹：" : "Verify controller fingerprint: ") +
-            TrustedDevices::Fingerprint(request->device.public_key)));
-      else if (auto grant = trusted_devices_->OpenEnrollmentGrant(input))
-        main->set_trusted_devices_notice(UiText(
-            std::string(localization_language_index_ == 0 ? "请核对被控端 ID 与指纹：" : "Verify host ID and fingerprint: ") +
-            grant->host.device_id + " / " + TrustedDevices::Fingerprint(grant->host.public_key)));
-#endif
-      return;
-    }
     try {
-      if (copying) {
-        const auto text = trusted_devices_->PairingInfo(client_id_, GetHostName());
-        if (SDL_SetClipboardText(text.c_str()))
-          main->set_trust_copy_notice(message("配对信息已复制。"));
-        else set_error("无法访问剪贴板，请重试。");
-#ifdef _WIN32
-      } else if (action == "enrollment-request") {
-        const std::string id = std::strlen(client_id_) == 9 ? client_id_ : "";
-        const auto endpoint = PairingEndpoint();
-        if (id.empty() && !endpoint) {
-          code_error("请先启用内网直连或等 medesk 取得设备 ID。", "Enable LAN connections or wait for a device ID.");
-          return;
-        }
-        const auto request = trusted_devices_->CreateUnifiedRequest(id, GetHostName(), endpoint);
-        if (!SDL_SetClipboardText(request.c_str())) {
-          code_error("无法写入剪贴板。", "Cannot write to the clipboard.");
-          return;
-        }
-        code_notice("申请码已复制，请在被控电脑上粘贴。", "Request copied. Paste it on the host PC.");
-      } else if (action == "enrollment-issue") {
-        const auto request_code = std::string(main->get_trust_pairing_input());
-        const auto request = TrustedDevices::ParseEnrollmentRequest(request_code);
-        // Pairing is a single authorization: a trusted device may use the
-        // remote desktop and keyboard sharing. Only the LAN-only capability is
-        // dropped, and only when the two computers cannot reach each other.
-        bool desktop = true;
-        bool share = true;
-        if (!request ||
-            request->device.public_key == trusted_devices_->PublicKey()) {
-          code_error("请粘贴另一台电脑的申请码，并核对指纹。", "Paste the other PC’s request and verify its fingerprint.");
-          return;
-        }
-        const auto endpoint = request->endpoint
-            ? PairingEndpoint(request->endpoint.ip) : TrustedDevices::LocalEndpoint{};
-        // One pairing grants both capabilities when possible. If keyboard/mouse
-        // sharing is unavailable, fall back to remote desktop instead of
-        // rejecting the whole pairing; keep the user informed.
-        if (share && (!endpoint || endpoint.deskflow_pin.empty() ||
-                      request->endpoint.deskflow_pin.empty())) {
-          if (desktop) {
-            share = false;
-            code_notice("键鼠共享需两台都装 Deskflow 且在同一 IPv4 内网；本次仅授权远程桌面。",
-                        "Sharing needs Deskflow on both PCs and the same IPv4 LAN; granted remote desktop only.");
-          } else {
-            code_error("键鼠共享需两台电脑装有 Deskflow 组件并处在同一 IPv4 内网。",
-                       "Sharing requires both Deskflow components on the same IPv4 LAN.");
-            return;
-          }
-        }
-        // A paired device is trusted for both paths whenever the host has a
-        // cloud identity. The grant carries the host password encrypted to
-        // that device's key, so later Internet connections need no prompt.
-        // Trusted-only mode stays the switch that rejects unknown controllers
-        // at connect time; it is no longer a precondition for password-free
-        // access by an explicitly approved device.
-        const bool cloud = desktop && !config_center_->IsSelfHosted() &&
-            signal_connected_ && std::strlen(client_id_) == 9;
-        if (desktop && !cloud && !endpoint) {
-          code_error("请启用内网直连，或等待信令服务连接后再签发。",
-                     "Enable LAN, or wait for the signaling service before issuing.");
-          return;
-        }
-
-        auto identity = cloud ? settings_.ActiveIdentity() : std::string{};
-        struct ClearIdentity {
-          std::string& value;
-          ~ClearIdentity() { OPENSSL_cleanse(value.data(), value.size()); }
-        } clear_identity{identity};
-        if (cloud) {
-          std::lock_guard lock(password_change_mutex_);
-          if (password_change_pending_ || credential_recovery_in_progress_ ||
-              identity.size() != 16 || identity[9] != '@' || identity.substr(0, 9) != client_id_) {
-            code_error("设备身份尚未就绪，请稍后重试。", "The device identity is not ready; try again shortly.");
-            return;
-          }
-        }
-        auto approved = trusted_devices_->Find(request->device.public_key).value_or(request->device);
-        if (!trusted_devices_->Contains(approved.public_key)) approved.desktop_in = approved.desktop_out = false;
-        // Preserve permissions in the other direction. A changed endpoint needs a fresh approval
-        // before it can replace the other direction's pin.
-        if ((approved.share_out || approved.lan_desktop_out) && request->endpoint &&
-            approved.endpoint != request->endpoint) {
-          code_error("对方内网身份有变化。请先移除此记录，再重新配对。",
-                     "The peer’s LAN identity changed. Remove its old entry before pairing again.");
-          return;
-        }
-        approved.desktop_in = desktop;
-        approved.lan_desktop_in = desktop && bool(endpoint) && bool(request->endpoint);
-        approved.share_in = share;
-        if (request->endpoint) approved.endpoint = request->endpoint;
-        if (approved != trusted_devices_->Find(approved.public_key).value_or(TrustedDevices::Device{}) &&
-            !AddTrustedDevice(approved)) {
-          code_error("无法保存授权。", "Could not save device authorization.");
-          return;
-        }
-        if (trusted_devices_->Find(approved.public_key) != approved) {
-          code_notice("正等待被控服务确认。请保留申请码，稍后再次点签发。",
-                      "Waiting for host service confirmation. Keep the request and click issue again shortly.");
-          return;
-        }
-        if (cloud) {
-          if (!config_center_->MedeskEnrollmentGuard() &&
-              (config_center_->SetMedeskEnrollmentGuard(true) != 0 || !PublishSharedIdentity(true))) {
-            code_error("未能保存远控信任策略。", "Could not persist remote desktop policy.");
-            return;
-          }
-          if (managed_host_frontend_ &&
-              (!pending_local_config_.is_null() ||
-               local_host_status_.values.value("config", std::string{}).find("medesk_enrollment_guard=true") == std::string::npos)) {
-            code_notice("被控服务正在保存策略，请稍后再签发。", "Wait for the host service before issuing.");
-            return;
-          }
-        }
-        const auto code = trusted_devices_->CreateUnifiedGrant(request_code,
-            std::strlen(client_id_) == 9 ? client_id_ : "", GetHostName(),
-            cloud ? config_center_->GetDefaultServerHost() : std::string{},
-            cloud ? static_cast<unsigned>(config_center_->GetDefaultSignalServerPort()) : 0,
-            cloud ? std::string_view(identity).substr(10) : std::string_view{},
-            endpoint, desktop, share);
-        if (code.empty() || !SDL_SetClipboardText(code.c_str())) {
-          code_error("配对码未复制，请重试。", "Could not copy the pairing code.");
-          return;
-        }
-        main->set_trust_pairing_input("");
-        code_notice("已复制配对码。请交给刚批准的控制端导入。", "Pairing code copied. Import it on the approved controller.");
-#endif
-      } else if (action == "import") {
-        const auto input = std::string(main->get_trust_pairing_input());
-        if (input.empty()) return;
-#ifdef _WIN32
-        if (auto grant = trusted_devices_->OpenEnrollmentGrant(input)) {
-          auto host = grant->host;
-          const bool cloud = !grant->password.empty();
-          const bool correct_server = !config_center_->IsSelfHosted() &&
-              grant->server_host == config_center_->GetDefaultServerHost() &&
-              grant->server_port == static_cast<unsigned>(config_center_->GetDefaultSignalServerPort());
-          if ((cloud && !correct_server) ||
-              host.public_key == trusted_devices_->PublicKey()) {
-            code_error("此配对码不属于当前默认服务器，或指向本机。",
-                       "This pairing code is for another server, or points at this device.");
-            return;
-          }
-          const auto saved = trusted_devices_->Find(host.public_key);
-          if (!grant->unified && saved &&
-              (saved->endpoint || !saved->desktop_in || !saved->desktop_out)) {
-            code_error("此设备已有统一授权，请用新版配对码。", "Use a unified pairing code for this device.");
-            return;
-          }
-          if (grant->unified && saved) {
-            if (saved->share_in && host.endpoint && saved->endpoint != host.endpoint) {
-              code_error("此设备另一个方向的指纹不一致，请先移除再配对。",
-                         "The peer has a different fingerprint for the other direction. Remove and pair again.");
-              return;
-            }
-            host.desktop_in = saved->desktop_in;
-            host.lan_desktop_in = saved->lan_desktop_in;
-            host.share_in = saved->share_in;
-            if (!host.endpoint && host.share_in) host.endpoint = saved->endpoint;
-          }
-          const bool exact_host = saved == host;
-          for (const auto& known : trusted_devices_->List()) {
-            if (!host.device_id.empty() && known.device_id == host.device_id && known.public_key != host.public_key) {
-              code_error("该 ID 已有不同的指纹，不能覆盖。", "This ID is pinned to a different fingerprint.");
-              return;
-            }
-          }
-          // The grant was explicitly imported on the controller; no host
-          // configuration or clipboard ever stores the plaintext password.
-          if (!exact_host && !AddTrustedDevice(host)) {
-            code_error("无法登记被控设备。", "Could not add the host to trusted devices.");
-            return;
-          }
-          // Pairing only authorizes the device. The connection password stays
-          // a user decision: it is asked once and remembered only when
-          // "remember password" is selected on that connection.
-          if (trusted_devices_->Find(host.public_key) != host) {
-            code_notice("设备已登记；若服务正在同步，请稍后再导入配对码。",
-                        "If the service is synchronizing, wait and import the pairing code again.");
-            return;
-          }
-          if (grant->unified && host.endpoint && (host.lan_desktop_out || host.share_out)) {
-            const Thumbnail::LanTarget target{host.endpoint.ip, host.endpoint.lan_id, host.endpoint.port};
-            thumbnail_->SaveToThumbnail(nullptr, 0, 0, Thumbnail::LanRecordId(target.device_id),
-                                       host.name, "", HostPlatform::Windows, &target);
-            reload_recent_connections_ = true;
-          }
-          main->set_trust_pairing_input("");
-          code_notice("配对完成。内网使用设备卡片；若已授权互联网远控，也可直接输入 ID。",
-                      "Paired. Use the LAN card, or enter the ID if Internet desktop was granted.");
-          SyncTrustedDevices();
-          return;
-        }
-        const auto request = TrustedDevices::ParseEnrollmentRequest(input);
-        if (request && request->unified) {
-          code_notice("这是申请码。请勾选权限，再点「授权并签发」。",
-                      "This is a request. Select permissions and click Approve and issue.");
-          return;
-        }
-        const auto device = request ? std::optional{request->device} : TrustedDevices::ParsePairingInfo(input);
-#else
-        const auto device = TrustedDevices::ParsePairingInfo(input);
-#endif
-        if (!device) {
-          set_error("配对信息无效，请从控制端重新复制。");
-          return;
-        }
-        // The Add action approves the current input. Import only updates the
-        // list; a live connection must still complete its own authentication.
-        const bool existing = trusted_devices_->Contains(device->public_key);
-        if (existing ? PublishSharedIdentity() : AddTrustedDevice(*device)) {
-          main->set_trusted_devices_notice(message(existing
-              ? "已在可信列表中" : "已加入可信设备。"));
-          main->set_trust_pairing_input("");
-        } else set_error("无法更新可信设备，请检查列表容量和存储权限后重试。");
-#ifdef _WIN32
-      } else if (action == "receive-share") {
-        if (main->get_lan_mode()) {
-          main->set_trusted_devices_open(false);
-          DeskflowAction("receiver-key", std::string(key));
-        } else code_error("请先切换到内网。", "Switch to LAN mode first.");
-      } else if (action == "revoke-desktop" || action == "revoke-share") {
-        if (auto record = trusted_devices_->Find(std::string(key))) {
-          if (action == "revoke-desktop") {
-            MedeskForgetCredential(record->device_id);
-            record->desktop_in = record->desktop_out = record->lan_desktop_in = record->lan_desktop_out = false;
-          } else record->share_in = record->share_out = false;
-          if (!AddTrustedDevice(*record)) code_error("无法保存权限。", "Could not update permissions.");
-        }
-#endif
-      } else if (action == "remove") {
+      if (action == "remove") {
         for (const auto& saved : trusted_devices_->List())
           if (saved.public_key == std::string(key)) MedeskForgetCredential(saved.device_id);
         if (!RemoveTrustedDevice(std::string(key))) {
@@ -4664,8 +4396,7 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
         set_error("无法更新可信设备，请检查列表容量和存储权限后重试。");
       }
     } catch (const std::exception&) {
-      set_error(copying ? "无法复制配对信息，请重试。"
-                        : "无法更新可信设备，请检查列表容量和存储权限后重试。");
+      set_error("无法更新可信设备，请检查列表容量和存储权限后重试。");
     }
     SyncTrustedDevices();
   });
@@ -5349,25 +5080,6 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
 }
 
 #ifdef _WIN32
-TrustedDevices::LocalEndpoint GuiApplication::PairingEndpoint(const std::string& peer) {
-  if (!LanAvailable() || !lan_->listening()) return {};
-  std::string ip = peer.empty() ? std::string(ui_->main->get_lan_listener_ip())
-                                : DeskflowRuntime::LocalAddress(peer);
-  const auto addresses = lan::LocalIpInterfaces(true);
-  const auto allowed = [](const auto& a) { return deskflow_share::PrivateV4(a.address).has_value(); };
-  if (std::none_of(addresses.begin(), addresses.end(), [&](const auto& entry) {
-        return allowed(entry) && entry.address == ip;
-      })) {
-    if (!peer.empty()) return {};
-    const auto first = std::find_if(addresses.begin(), addresses.end(), allowed);
-    if (first == addresses.end()) return {};
-    ip = first->address;
-  }
-  const auto pin = deskflow_ && deskflow_->available() ? deskflow_->fingerprint() : std::string{};
-  return {ip, lan_->identity().id(), lan_->identity().CertificateFingerprint(),
-          pin, lan_->PortFor(ip)};
-}
-
 bool GuiApplication::RemoteDesktopBusy() {
   {
     std::shared_lock lock(remote_sessions_mutex_);

@@ -61,27 +61,10 @@ inline int ApplyMainWindowStrings(
   trust.set_title(Text(localization::Literal("可信设备", language)));
   trust.set_only(Text(localization::Literal("仅允许可信设备控制", language)));
   trust.set_manage(Text(localization::Literal("管理可信设备", language)));
-  trust.set_copy(Text(localization::Literal("复制配对信息", language)));
-  trust.set_import_title(Text(localization::Literal("添加可信设备", language)));
-  trust.set_add(Text(localization::Literal("添加", language)));
-  trust.set_placeholder(Text(localization::Literal("粘贴控制端的配对信息", language)));
   trust.set_confirm(Text(localization::Literal("请核对控制端指纹。", language)));
   trust.set_saved(Text(localization::Literal("已信任的设备", language)));
-  trust.set_sharing(Text(localization::Literal("本机配对信息", language)));
   trust.set_show_fingerprint(Text(localization::Literal("查看指纹", language)));
   trust.set_hide_fingerprint(Text(localization::Literal("收起指纹", language)));
-  const bool trust_cn = language == 0 || language == 3;
-  trust.set_desktop(Text(trust_cn ? "远程桌面" : "Remote desktop"));
-  trust.set_share(Text(trust_cn ? "键鼠共享" : "Keyboard and mouse sharing"));
-  trust.set_revoke_desktop(Text(trust_cn ? "撤销远控" : "Revoke desktop"));
-  trust.set_revoke_share(Text(trust_cn ? "撤销键鼠" : "Revoke sharing"));
-  trust.set_receive_share(Text(trust_cn ? "接收键鼠" : "Receive input"));
-  trust.set_enrollment_request(Text(trust_cn ? "复制申请码" : "Copy pairing request"));
-  trust.set_enrollment_issue(Text(trust_cn ? "配对" : "Pair"));
-  trust.set_enrollment_help(Text(trust_cn
-      ? "主控复制申请码，被控粘贴后点「配对」，再把配对码交回主控粘贴。配对的作用是允许对方连接，以及「仅允许信任设备」时放行；不涉及逐项授权。"
-      : "Copy the request on the controller; paste it on the host and press Pair; paste the resulting code back on the controller. Pairing only allows the peer to connect and satisfies \"trusted devices only\"."));
-
   trust.set_empty(Text(localization::Literal("暂无可信设备", language)));
   trust.set_candidates(Text(localization::Literal("可添加的已连接设备", language)));
   trust.set_trust(Text(localization::Literal("信任此设备", language)));

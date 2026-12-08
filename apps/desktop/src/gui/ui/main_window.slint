@@ -713,10 +713,6 @@ export component MainWindow inherits Window {
     in property <string> device-fingerprint;
     in property <string> trusted-devices-error;
     in property <string> trusted-devices-notice;
-    in property <string> trust-copy-error;
-    in property <string> trust-copy-notice;
-    in-out property <string> trust-pairing-input;
-    in property <bool> trust-enrollment-available: false;
     callback trust-action(string, string, string);
     in-out property <string> file-save-path: "";
     in-out property <string> server-host: "";
@@ -2879,10 +2875,6 @@ export component MainWindow inherits Window {
         local-fingerprint: root.device-fingerprint;
         error: root.trusted-devices-error;
         notice: root.trusted-devices-notice;
-        copy-error: root.trust-copy-error;
-        copy-notice: root.trust-copy-notice;
-        enrollment-available: root.trust-enrollment-available;
-        pairing-input <=> root.trust-pairing-input;
         close => { root.trust-action("close", "", ""); root.trusted-devices-open = false; }
         action(action, id, key) => { root.trust-action(action, id, key); }
     }

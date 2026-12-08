@@ -35,32 +35,34 @@ jobs:
           }
           Copy-Item -LiteralPath $license -Destination $vdd
 
-      - name: Stage pinned Deskflow portable engine and corresponding source
+      - name: Stage pinned Deskflow zero-Qt engine and corresponding source
         shell: pwsh
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'deskflow-1.26.0-win-x64-portable.7z'
-          Invoke-WebRequest -Uri 'https://github.com/deskflow/deskflow/releases/download/v1.26.0/deskflow-1.26.0-win-x64-portable.7z' -OutFile $zip
-          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne 'dfcde2bb5ae8ab50af89a431c0d0bd52ae3273757eeeea1fbfae256edabba6ff') {
-            throw 'Deskflow engine checksum mismatch.'
+          # The engine is the zero-Qt deskflow build (no Qt6 runtime DLLs),
+          # pinned as a repository archive just like the VDD driver payload.
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'deskflow-zeroqt-core.zip'
+          if (!(Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'deskflow-zeroqt-core.zip is required at repository root for the Deskflow payload.' }
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne '3b69d935134833c064d61c8bd99891fa310992c8395e0203ba043769a0c86c3f') {
+            throw 'Deskflow zero-Qt engine checksum mismatch.'
           }
           $stage = Join-Path $env:RUNNER_TEMP 'medesk-deskflow'
-          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
-          if (!(Test-Path $sevenZip)) { throw '7-Zip not found on Windows runner.' }
-          & $sevenZip x -y "-o$stage" $zip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $engine = Join-Path $stage 'deskflow-1.26.0-win-x64-portable'
-          foreach ($f in @('deskflow-core.exe','Qt6Core.dll','plugins/platforms/qwindows.dll','settings/Deskflow.conf','LICENSE','LICENSE_EXCEPTION')) {
+          Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+          $engine = Join-Path $stage 'deskflow-zeroqt-core'
+          foreach ($f in @('deskflow-core.exe','libssl-3-x64.dll','libcrypto-3-x64.dll','LICENSE','LICENSE_EXCEPTION','settings/Deskflow.conf')) {
             if (!(Test-Path (Join-Path $engine $f) -PathType Leaf)) { throw "Missing Deskflow file: $f" }
           }
           $payload = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/scripts/windows/deskflow-payload'
-          Copy-Item -LiteralPath $engine -Destination $payload -Recurse
+          New-Item -ItemType Directory -Path $payload -Force | Out-Null
+          Copy-Item -Path (Join-Path $engine '*') -Destination $payload -Recurse -Force
           & (Join-Path $payload 'deskflow-core.exe') --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $source = Join-Path $env:GITHUB_WORKSPACE 'deskflow-1.26.0-corresponding-source.tar.gz'
-          Invoke-WebRequest -Uri 'https://codeload.github.com/deskflow/deskflow/tar.gz/760e3b99b00053647a96b405276bf614bd860075' -OutFile $source
-          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne 'efc31398ad2a02d9abf94ef4f7b5215293eac5a9c08b568803a4aa9395097fb9') {
-            throw 'Deskflow corresponding source checksum mismatch.'
+          # GPL-2.0: ship the corresponding source of the modified engine.
+          $sourceArchive = Join-Path $env:GITHUB_WORKSPACE 'deskflow-zeroqt-source.tar.gz'
+          if (!(Test-Path -LiteralPath $sourceArchive -PathType Leaf)) { throw 'deskflow-zeroqt-source.tar.gz is required at repository root.' }
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceArchive).Hash -ne 'f1d3a1d84dc379ce0a818fa5f7b1128f012dc236a8e40ae2c4d79be16d3885c3') {
+            throw 'Deskflow zero-Qt corresponding source checksum mismatch.'
           }
+          Copy-Item -LiteralPath $sourceArchive -Destination (Join-Path $env:GITHUB_WORKSPACE 'deskflow-1.26.0-zeroqt-corresponding-source.tar.gz')
 
       - uses: ./.github/actions/ensure-xmake
         with:
@@ -113,7 +115,7 @@ jobs:
           Copy-Item 'apps/desktop/scripts/windows/medesk-win-x64-1.7.6.7.exe' -Destination $release
           Copy-Item 'apps/desktop/scripts/windows/SHA256SUMS.txt' -Destination $release
           Copy-Item 'scripts/medesk/check-headless.ps1' -Destination $release
-          Copy-Item 'deskflow-1.26.0-corresponding-source.tar.gz' -Destination $release
+          Copy-Item 'deskflow-1.26.0-zeroqt-corresponding-source.tar.gz' -Destination $release
 
       - uses: actions/upload-artifact@v7
         with:

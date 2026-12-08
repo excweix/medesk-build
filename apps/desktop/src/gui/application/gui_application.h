@@ -70,7 +70,6 @@ private:
   void TickDeskflowPairing();
   std::set<std::string> deskflow_paired_sessions_;
   bool RemoteDesktopBusy();
-  TrustedDevices::LocalEndpoint PairingEndpoint(const std::string& peer_ip = {});
   std::string deskflow_active_key_;
   TrustedDevices::LocalEndpoint deskflow_active_endpoint_;
   bool deskflow_receiving_ = false;

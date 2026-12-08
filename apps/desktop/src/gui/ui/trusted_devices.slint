@@ -20,28 +20,15 @@ export global TrustStrings {
     in property <string> title: "Trusted devices";
     in property <string> only: "Only allow trusted devices";
     in property <string> manage: "Manage";
-    in property <string> copy: "Copy pairing info";
-    in property <string> import-title: "Add a trusted device";
-    in property <string> add: "Add";
-    in property <string> placeholder: "Paste the controller's pairing information";
     in property <string> confirm: "Check the fingerprint on the controller.";
     in property <string> empty: "No trusted devices";
     in property <string> candidates: "Connected devices available to trust";
     in property <string> trust: "Trust";
     in property <string> remove: "Remove";
     in property <string> saved: "Trusted devices";
-    in property <string> sharing: "This device’s pairing info";
     in property <string> show-fingerprint: "View fingerprint";
     in property <string> hide-fingerprint: "Hide fingerprint";
     in property <string> close: "Close";
-    in property <string> desktop: "Remote desktop";
-    in property <string> share: "Keyboard and mouse sharing";
-    in property <string> revoke-desktop: "Revoke desktop";
-    in property <string> revoke-share: "Revoke sharing";
-    in property <string> receive-share: "Receive input";
-    in property <string> enrollment-request: "Copy enrollment request";
-    in property <string> enrollment-issue: "Issue pairing code";
-    in property <string> enrollment-help: "Copy the request on the controller, paste it on the host and press Pair, then paste the resulting code back on the controller. Pairing only allows the peer to connect.";
 }
 
 component FingerprintBlock inherits Rectangle {
@@ -120,12 +107,8 @@ export component TrustedDevicesDialog inherits Rectangle {
     in property <[TrustedDeviceEntry]> devices;
     in property <[TrustedDeviceEntry]> candidates;
     in property <string> local-fingerprint;
-    in property <bool> enrollment-available;
     in property <string> error;
     in property <string> notice;
-    in property <string> copy-error;
-    in property <string> copy-notice;
-    in-out property <string> pairing-input;
     callback close;
     callback action(string, string, string);
     background: #15223835;

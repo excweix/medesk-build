@@ -1,4 +1,5 @@
 #include <cstring>
+#include <utility>
 
 #include <display_stream_id.h>
 
@@ -53,11 +54,14 @@ void GuiRuntime::InitializeLan() {
     // policy, which only governs ordinary password logins.
     if (!trusted_devices_ || !lan_ || lan_stopping_) return false;
     const auto device = trusted_devices_->Find(key);
-    // The signed device record pins the expected local endpoint. No public
-    // certificate, gateway/VPN fallback, or manually remembered password is accepted here.
-    return device && device->endpoint && device->endpoint.ip == address &&
-        !DeskflowRuntime::LocalAddress(address).empty() &&
-        (incoming ? device->lan_desktop_in : device->lan_desktop_out);
+    // The public-key proof in the handshake already authenticates the peer,
+    // so a changed address (DHCP lease, VPN, another NIC) must not silently
+    // break a pairing: refresh the pinned endpoint instead of failing, which
+    // used to force a password prompt on every single connection.
+    if (!device || (incoming ? !device->lan_desktop_in : !device->lan_desktop_out))
+      return false;
+    trusted_devices_->TouchEndpoint(key, address);
+    return true;
   };
 #endif
   hooks.error = [this](const std::string& error) {
@@ -143,15 +147,33 @@ void GuiRuntime::InitializeLan() {
       lan_controllers_.erase(session->key);
     } else if (auto props = FindRemoteSession(session->key)) {
       // A rejected password must not be replayed from the credential store on
-      // the next attempt; drop it and let the prompt ask again.
+      // the next attempt; drop it and let the prompt ask again. A failed trust
+      // handshake never carried a password, so its stored credential survives
+      // and the fallback retry below reuses it instead of re-prompting.
       if (session->error == "InvalidCredentials") {
-        if (!props->credential_target_.empty())
-          MedeskForgetCredentialAt(props->credential_target_);
-        if (!props->credential_endpoint_target_.empty() &&
-            props->credential_endpoint_target_ != props->credential_target_)
-          MedeskForgetCredentialAt(props->credential_endpoint_target_);
-        std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
-        props->remember_password_ = false;
+        if (props->remote_password_[0]) {
+          if (!props->credential_target_.empty())
+            MedeskForgetCredentialAt(props->credential_target_);
+          if (!props->credential_endpoint_target_.empty() &&
+              props->credential_endpoint_target_ != props->credential_target_)
+            MedeskForgetCredentialAt(props->credential_endpoint_target_);
+          std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
+          props->remember_password_ = false;
+        } else if (session->target.ip.size() >= 7) {
+          // The host is not enrolled (one-sided pairing) or refused the trust
+          // proof: silently retry once with the password the host accepted
+          // before, so a paired-but-not-enrolled peer stays password-free.
+          std::string stored;
+          if (!props->credential_target_.empty())
+            stored = MedeskReadCredentialAt(props->credential_target_);
+          if (!lan::ValidPassword(stored) &&
+              !props->credential_endpoint_target_.empty() &&
+              props->credential_endpoint_target_ != props->credential_target_)
+            stored = MedeskReadCredentialAt(props->credential_endpoint_target_);
+          if (lan::ValidPassword(stored))
+            lan_trust_fallback_ = {session->target.ip, session->target.port,
+                                   stored};
+        }
       }
       CloseRemoteSession(props);
     }
@@ -180,6 +202,13 @@ bool GuiRuntime::LanAvailable() const {
   return lan_ && !lan_stopping_ && !stopping_;
 }
 void GuiRuntime::TickLan() {
+  // The trust-fallback slot is filled by the closed hook; the retry must run
+  // outside that callback, once the failed session has been torn down.
+  if (lan_trust_fallback_ && LanAvailable() &&
+      (!lan_connecting_ || lan_connecting_->closing)) {
+    const auto fallback = *std::exchange(lan_trust_fallback_, std::nullopt);
+    ConnectLan(fallback.address, fallback.port, fallback.password, true);
+  }
   if (lan_) lan_->Tick();
   if (lan_ && lan_stopping_ && lan_->Quiescent()) {
     // Drain async authentication, media preparation and callbacks before

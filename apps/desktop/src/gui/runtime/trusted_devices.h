@@ -99,6 +99,11 @@ class TrustedDevices {
   bool Contains(const std::string& public_key) const;
   bool AllowsDesktop(const std::string& public_key) const;
   std::optional<Device> Find(const std::string& public_key) const;
+  // Remember the address a signed handshake was last seen at. The public-key
+  // proof authenticates the peer, so a DHCP or multi-NIC address change must
+  // refresh the record instead of silently breaking an existing pairing.
+  void TouchEndpoint(const std::string& public_key, const std::string& ip,
+                     unsigned port = 0);
   std::vector<Device> List() const;
   // Call only after a local add action for a verified peer or valid pairing info.
   void Add(const Device& device);

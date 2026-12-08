@@ -12,6 +12,7 @@
 #include <deque>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "desktop_automation.h"
@@ -87,6 +88,14 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::unique_ptr<lan::SessionManager> lan_;
   std::string lan_error_;
   std::shared_ptr<lan::Session> lan_connecting_;
+  // One-shot retry after a rejected trust handshake: re-dial with the stored
+  // password on the next tick instead of prompting the user again.
+  struct LanTrustFallback {
+    std::string address;
+    unsigned port;
+    std::string password;
+  };
+  std::optional<LanTrustFallback> lan_trust_fallback_;
   bool lan_stopping_ = false;
   bool stopping_ = false;
   std::chrono::steady_clock::time_point shutdown_report_at_{};

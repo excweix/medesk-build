@@ -553,6 +553,20 @@ std::optional<TrustedDevices::Device> TrustedDevices::Find(const std::string& pu
   const auto it = devices_.find(public_key);
   return it == devices_.end() ? std::nullopt : std::optional(it->second);
 }
+void TrustedDevices::TouchEndpoint(const std::string& public_key,
+                                   const std::string& ip, unsigned port) {
+  std::lock_guard lock(mutex_);
+  const auto it = devices_.find(public_key);
+  // An unknown key or an unchanged address must not rewrite the store.
+  if (it == devices_.end() || it->second.endpoint.ip == ip) return;
+  auto next = devices_;
+  next[public_key].endpoint.ip = ip;
+  // The port is only trustworthy when we dialled the peer ourselves; an
+  // incoming TCP peer port is ephemeral and must not overwrite the pinned one.
+  if (port) next[public_key].endpoint.port = port;
+  Save(next);
+  devices_.swap(next);
+}
 bool TrustedDevices::AllowsDesktop(const std::string& public_key) const {
   const auto device = Find(public_key);
   return device && device->desktop_in;
