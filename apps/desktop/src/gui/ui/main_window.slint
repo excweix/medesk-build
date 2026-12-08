@@ -663,9 +663,9 @@ export component MainWindow inherits Window {
     in property <bool> lock-on-disconnect-available: false;
     in-out property <bool> lock-on-disconnect-enabled: true;
     in-out property <bool> trusted-devices-only: false;
-    in property <bool> allow-being-controlled: true;
-    in property <bool> allow-keyboard-sharing: true;
-    in property <bool> hide-when-controlled: false;
+    in-out property <bool> allow-being-controlled: true;
+    in-out property <bool> allow-keyboard-sharing: true;
+    in-out property <bool> hide-when-controlled: false;
     in property <bool> server-controlled: false;
     in property <[ControllerEntry]> server-controllers;
     in property <bool> server-sending-file: false;
