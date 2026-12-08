@@ -1518,7 +1518,6 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
       config_center_->IsEnablePrivacyScreen());
   main->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
   main->set_lock_on_disconnect_enabled(config_center_->IsLockOnDisconnect());
-  main->set_trusted_devices_only(config_center_->IsTrustedDevicesOnly());
   main->set_allow_being_controlled(config_center_->IsAllowBeingControlled());
   main->set_allow_keyboard_sharing(config_center_->IsAllowKeyboardSharing());
   main->set_hide_when_controlled(config_center_->IsHideWhenControlled());
