@@ -1997,9 +1997,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (!props->connection_auth_.Begin(password)) return;
     std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
     std::memcpy(props->remote_password_, password.data(), password.size());
-    // Manual passwords are not enrollment credentials.
-    (void)remember;
-    props->remember_password_ = false;
+    // Keep the user's choice. The credential is written only after the host
+    // accepts the session, so a mistyped password never replaces a good one.
+    props->remember_password_ = remember;
     props->rejoin_ = true;
     need_to_rejoin_ = true;
   });
