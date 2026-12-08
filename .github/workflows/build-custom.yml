@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
         with:
@@ -67,6 +67,33 @@ jobs:
       - uses: ./.github/actions/ensure-xmake
         with:
           minimum-version: '3.1.1'
+
+      - name: Free disk space for full xmake package rebuilds
+        shell: pwsh
+        run: |
+          "Free before: {0:N1} GB" -f ((Get-PSDrive C).Free / 1GB)
+          # The package cache was evicted, so every dependency is rebuilt from
+          # source in parallel and the C: drive runs out mid-build. Remove
+          # preinstalled toolkits the build never touches.
+          $targets = @(
+            'C:\Android',
+            'C:\ProgramData\Microsoft\AndroidSdkFolder',
+            'C:\Program Files (x86)\Android',
+            'C:\ProgramData\DockerDesktop',
+            'C:\Users\runneradmin\.android',
+            'C:\Users\runneradmin\.gradle',
+            'C:\Users\runneradmin\.m2',
+            'C:\Users\runneradmin\.npm',
+            'C:\Users\runneradmin\.cargo',
+            'C:\hostedtoolcache\windows\Ruby',
+            'C:\hostedtoolcache\windows\go',
+            'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk',
+            'C:\hostedtoolcache\windows\PyPy'
+          ) | Where-Object { Test-Path $_ }
+          foreach ($t in $targets) {
+            try { Remove-Item -LiteralPath $t -Recurse -Force -Confirm:$false -ErrorAction Stop } catch { Write-Output "skip $t : $_" }
+          }
+          "Free after: {0:N1} GB" -f ((Get-PSDrive C).Free / 1GB)
 
       - name: Cache xmake packages
         uses: actions/cache@v4
