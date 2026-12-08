@@ -305,6 +305,17 @@ export component StreamWindow inherits Window {
     in property <string> status-text: "";
     in property <string> receiving-text: "";
     in property <string> service-warning: "";
+    // The remote service notice informs once per session; a permanent banner
+    // on every connection buried the video, so it fades after a few seconds.
+    private property <bool> service-warning-shown: false;
+    changed service-warning => {
+        root.service-warning-shown = root.service-warning != "";
+    }
+    service-warning-timer := Timer {
+        interval: 9s;
+        running: root.service-warning-shown;
+        triggered => { root.service-warning-shown = false; }
+    }
     in property <bool> remote-update-visible: false;
     in property <bool> privacy-unlock-visible: false;
     in property <bool> privacy-can-lock: false;
@@ -1841,7 +1852,7 @@ export component StreamWindow inherits Window {
                     scroll-event(event) => { accept }
                 }
             }
-            if root.service-warning != "" && !root.modal-visible: FlatSurface {
+            if root.service-warning-shown && !root.modal-visible: FlatSurface {
                 x: (parent.width - self.width) / 2;
                 y: 12px;
                 width: min(600px, parent.width - 32px);

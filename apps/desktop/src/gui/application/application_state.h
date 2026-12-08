@@ -16,6 +16,9 @@ namespace crossdesk::gui_detail {
 
 struct MainWindowState {
   bool exit_ = false;
+  // The missing lock-screen service is reported once per run: repeating it on
+  // every connection buried the video without adding information.
+  bool remote_service_notice_shown_ = false;
 };
 
 // Application-global interaction flags that coordinate UI events with media

@@ -70,6 +70,37 @@ std::string OnLinkAddress(const std::string& peer) {
   return buffer;
 }
 
+std::string RoutedAddress(const std::string& peer) {
+  // The office network can span several subnets, so the peer may be reached
+  // through a router. It is still a private address behind a physical link,
+  // and Deskflow pins the peer's TLS identity, so sharing stays authenticated.
+  const auto ip = deskflow_share::PrivateV4(peer);
+  if (!ip) return {};
+  SOCKADDR_INET destination{}, source{};
+  destination.Ipv4.sin_family = AF_INET;
+  destination.Ipv4.sin_addr.S_un.S_addr = htonl(*ip);
+  DWORD index = 0;
+  if (GetBestInterface(destination.Ipv4.sin_addr.S_un.S_addr, &index) != NO_ERROR || !index)
+    return {};
+  MIB_IPFORWARD_ROW2 route{};
+  if (GetBestRoute2(nullptr, index, nullptr, &destination, 0, &route, &source) != NO_ERROR ||
+      source.si_family != AF_INET)
+    return {};
+  MIB_IF_ROW2 iface{};
+  iface.InterfaceLuid = route.InterfaceLuid;
+  if (GetIfEntry2(&iface) != NO_ERROR || iface.OperStatus != IfOperStatusUp ||
+      !iface.InterfaceAndOperStatusFlags.HardwareInterface ||
+      (iface.Type != IF_TYPE_ETHERNET_CSMACD && iface.Type != IF_TYPE_IEEE80211))
+    return {};
+  const uint32_t host = ntohl(source.Ipv4.sin_addr.S_un.S_addr);
+  char buffer[16]{};
+  std::snprintf(buffer, sizeof(buffer), "%u.%u.%u.%u", host >> 24,
+                (host >> 16) & 255, (host >> 8) & 255, host & 255);
+  const auto local = deskflow_share::PrivateV4(buffer);
+  if (!local || *local == *ip) return {};
+  return buffer;
+}
+
 void Write(const std::filesystem::path& path, const std::string& text) {
   auto tmp = path;
   tmp += L".tmp";
@@ -128,6 +159,9 @@ bool DeskflowRuntime::available() const {
 }
 
 std::string DeskflowRuntime::fingerprint() {
+  // Cached: callers poll this every UI tick, and the identity cannot change
+  // while the process runs.
+  if (!fingerprint_.empty()) return fingerprint_;
   const auto path = directory_ / "tls" / "deskflow.pem";
   std::filesystem::create_directories(path.parent_path());
   if (!std::filesystem::exists(path)) CreateIdentity(path);
@@ -153,6 +187,7 @@ std::string DeskflowRuntime::fingerprint() {
     hex.push_back("0123456789abcdef"[bytes[i] >> 4]);
     hex.push_back("0123456789abcdef"[bytes[i] & 15]);
   }
+  fingerprint_ = hex;
   return hex;
 }
 
@@ -162,8 +197,13 @@ bool DeskflowRuntime::running() const {
 
 std::string DeskflowRuntime::LocalAddress(const std::string& peer) { return OnLinkAddress(peer); }
 
+std::string DeskflowRuntime::SharingAddress(const std::string& peer) {
+  const auto on_link = OnLinkAddress(peer);
+  return on_link.empty() ? RoutedAddress(peer) : on_link;
+}
+
 bool DeskflowRuntime::route_valid() const {
-  return !peer_ip_.empty() && OnLinkAddress(peer_ip_) == local_ip_;
+  return !peer_ip_.empty() && SharingAddress(peer_ip_) == local_ip_;
 }
 
 void DeskflowRuntime::start(bool receive, const std::string& peer_ip,
@@ -171,8 +211,8 @@ void DeskflowRuntime::start(bool receive, const std::string& peer_ip,
   Require(!running(), "Stop the current keyboard sharing session first");
   stop();
   Require(available(), "Deskflow was not installed with medesk");
-  const auto local_ip = OnLinkAddress(peer_ip);
-  Require(!local_ip.empty(), "Peer must be on the same private IPv4 subnet");
+  const auto local_ip = SharingAddress(peer_ip);
+  Require(!local_ip.empty(), "Peer must be on the same private network");
   const auto pin = deskflow_share::Pin(peer_pin);
   Require(!pin.empty(), "Enter the other computer's SHA-256 fingerprint");
   Require(pin != fingerprint(), "Use the other computer's fingerprint, not this computer's");

@@ -126,7 +126,6 @@ export component TrustedDevicesDialog inherits Rectangle {
     in property <string> copy-error;
     in property <string> copy-notice;
     in-out property <string> pairing-input;
-    private property <bool> local-fingerprint-open: false;
     callback close;
     callback action(string, string, string);
     background: #15223835;
@@ -161,56 +160,6 @@ export component TrustedDevicesDialog inherits Rectangle {
                 x: 0px; y: 0px;
                 width: max(0px, parent.visible-width - dialog.scrollbar-gutter); height: self.preferred-height;
                 spacing: 16px; padding: 0px; alignment: start;
-                FlatSurface {
-                    background: #f1f6ff; outline-color: #d7e3f7; border-radius: UiRadius.surface;
-                    height: add-content.preferred-height;
-                    add-content := VerticalLayout {
-                        width: parent.width; height: self.preferred-height; padding: 14px; spacing: 10px;
-                        Text {
-                            text: TrustStrings.import-title; font-size: 14px; font-weight: 600;
-                            color: WorkbenchStyle.text; min-width: 0px; wrap: word-wrap;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            RoundedLineEdit {
-                                horizontal-stretch: 1; height: 32px; text <=> root.pairing-input;
-                                placeholder-text: TrustStrings.placeholder; surrounding-background: #f1f6ff;
-                                edited => { root.action("edit", "", ""); }
-                                accepted => { root.action("import", "", ""); }
-                            }
-                            SettingsButton {
-                                width: max(64px, self.label-width); height: 32px; primary: true;
-                                text: TrustStrings.add; enabled: root.pairing-input != "" && root.local-fingerprint != "";
-                                clicked => { root.action("import", "", ""); }
-                            }
-                        }
-                        if root.enrollment-available: VerticalLayout {
-                            spacing: 7px;
-                            Text { text: TrustStrings.enrollment-help; color: WorkbenchStyle.muted; font-size: 11px; wrap: word-wrap; min-width: 0px; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                SettingsButton {
-                                    height: 29px; quiet: true;
-                                    text: TrustStrings.enrollment-request;
-                                    enabled: root.local-fingerprint != "";
-                                    clicked => { root.action("enrollment-request", "", ""); }
-                                }
-                                SettingsButton {
-                                    height: 29px; quiet: true;
-                                    text: TrustStrings.enrollment-issue;
-                                    enabled: root.pairing-input != "" && root.local-fingerprint != "";
-                                    clicked => { root.action("enrollment-issue", "", ""); }
-                                }
-                            }
-                        }
-                        if root.error != "": Text {
-                            text: root.error; color: #b33c39; font-size: 11px; wrap: word-wrap;
-                        }
-                        if root.notice != "": Text {
-                            text: root.notice; color: #28734a; font-size: 11px; wrap: word-wrap;
-                        }
-                    }
-                }
                 VerticalLayout {
                     spacing: 6px;
                     Rectangle {
@@ -254,42 +203,11 @@ export component TrustedDevicesDialog inherits Rectangle {
                         action => { root.action("add", device.remote-id, device.public-key); }
                     }
                 }
-                FlatSurface {
-                    height: sharing-content.preferred-height; background: white;
-                    outline-color: UiSurface.edge; border-radius: UiRadius.control;
-                    sharing-content := VerticalLayout {
-                        width: parent.width; height: self.preferred-height; padding: 14px; spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 12px;
-                            Text {
-                                horizontal-stretch: 1; min-width: 0px;
-                                text: TrustStrings.sharing; font-size: 13px; font-weight: 600;
-                                color: WorkbenchStyle.text; wrap: word-wrap; vertical-alignment: center;
-                            }
-                            SettingsButton {
-                                width: min(160px, self.label-width); height: 30px; text: TrustStrings.copy;
-                                enabled: root.local-fingerprint != ""; clicked => { root.action("copy", "", ""); }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            SettingsButton {
-                                width: self.label-width; height: 22px; quiet: true; align-left: true;
-                                text: root.local-fingerprint-open ? TrustStrings.hide-fingerprint : TrustStrings.show-fingerprint;
-                                enabled: root.local-fingerprint != "";
-                                clicked => { root.local-fingerprint-open = !root.local-fingerprint-open; }
-                            }
-                            Text {
-                                text: root.copy-error != "" ? root.copy-error : root.copy-notice;
-                                color: root.copy-error != "" ? #b33c39 : #28734a; font-size: 11px;
-                                horizontal-stretch: 1; min-width: 0px; wrap: word-wrap;
-                                horizontal-alignment: right; vertical-alignment: center;
-                            }
-                        }
-                        if root.local-fingerprint-open: FingerprintBlock {
-                            fingerprint: root.local-fingerprint;
-                        }
-                    }
+                if root.error != "": Text {
+                    text: root.error; color: #b33c39; font-size: 11px; wrap: word-wrap;
+                }
+                if root.notice != "": Text {
+                    text: root.notice; color: #28734a; font-size: 11px; wrap: word-wrap;
                 }
             }
         }

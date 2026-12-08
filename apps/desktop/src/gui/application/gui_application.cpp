@@ -3947,12 +3947,21 @@ void GuiApplication::SyncStreamWindow() {
   }
   (*ui_->stream)->set_remote_update_visible(remote_update_available);
   (*ui_->stream)->set_secure_attention_supported(remote_platform == HostPlatform::Windows);
-  (*ui_->stream)->set_service_warning(UiText(
+  // Report a missing lock-screen service once per run, then stay quiet: the
+  // notice cannot be acted on from here and used to cover the video.
+  const bool remote_service_missing =
       status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
-              remote_platform == HostPlatform::Windows &&
-              GetRemoteUnlockState(*props) == RemoteUnlockState::service_unavailable
-          ? localization::remote_service_unavailable_message[localization_language_index_]
-          : std::string{}));
+      remote_platform == HostPlatform::Windows &&
+      GetRemoteUnlockState(*props) == RemoteUnlockState::service_unavailable;
+  if (remote_service_missing) {
+    if (!remote_service_notice_shown_) {
+      remote_service_notice_shown_ = true;
+      (*ui_->stream)->set_service_warning(UiText(
+          localization::remote_service_unavailable_message[localization_language_index_]));
+    }
+  } else {
+    (*ui_->stream)->set_service_warning(UiText(std::string{}));
+  }
   if (remote_update_available) {
     SetStreamKeyboardFocus(false);
   }
@@ -5375,7 +5384,10 @@ bool GuiApplication::RemoteDesktopBusy() {
 }
 
 void GuiApplication::TickDeskflowPairing() {
-  if (!deskflow_ || !deskflow_->available() || !lan_ || !trusted_devices_)
+  // The identity is generated locally, so sharing endpoints are exchanged even
+  // when this build has no sharing engine: the peer then learns why, instead
+  // of waiting for a pairing that would never arrive.
+  if (!deskflow_ || !lan_ || !trusted_devices_)
     return;
   std::string pin;
   try {
@@ -5384,13 +5396,17 @@ void GuiApplication::TickDeskflowPairing() {
     LOG_WARN("Cannot read the keyboard sharing identity: {}", error.what());
     return;
   }
-  const std::string device_id = std::strlen(client_id_) == 9 ? client_id_ : "";
-  if (device_id.empty()) return;
+  // A LAN-only installation never logs into the signal server, so it has no
+  // 9-digit cloud ID. Sharing must not depend on a cloud login: such a device
+  // simply announces itself without an ID, and peers match it by its signed
+  // LAN identity instead.
+  const std::string device_id =
+      std::strlen(client_id_) == 9 ? std::string(client_id_) : std::string{};
 
   const auto build = [&](const std::string& peer_address) {
     std::string address = peer_address;
     if (address.rfind("::ffff:", 0) == 0) address.erase(0, 7);
-    const auto local_ip = DeskflowRuntime::LocalAddress(address);
+    const auto local_ip = DeskflowRuntime::SharingAddress(address);
     if (local_ip.empty()) return std::string{};
     const TrustedDevices::LocalEndpoint endpoint{
         local_ip, lan_->identity().id(), lan_->identity().CertificateFingerprint(),
@@ -5498,6 +5514,26 @@ void GuiApplication::DeskflowAction(const std::string& action, const std::string
       if (!match) continue;
       if (trusted) { trusted.reset(); break; }
       trusted = peer;
+    }
+    if (!trusted) {
+      // The record id is derived from the peer's signed LAN identity. Cards
+      // written by an older build, or before the identity arrived, carry a
+      // different hash, so fall back to the endpoint they were saved with.
+      std::string address;
+      for (const auto& [_, recent] : recent_connections_) {
+        if (recent.remote_id != device) continue;
+        address = recent.lan.address;
+        break;
+      }
+      if (!address.empty()) {
+        for (const auto& peer : trusted_devices_->List()) {
+          if (!peer.endpoint || peer.endpoint.deskflow_pin.empty() ||
+              peer.endpoint.ip != address)
+            continue;
+          if (trusted) { trusted.reset(); break; }
+          trusted = peer;
+        }
+      }
     }
     if (!trusted) {
       main->set_offline_warning(UiText(t(

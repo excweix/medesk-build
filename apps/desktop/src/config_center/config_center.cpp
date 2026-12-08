@@ -164,8 +164,17 @@ int ConfigCenter::Load() {
       ini_->GetBoolValue(section_, "enable_privacy_screen", true));
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
-  lock_on_disconnect_.store(
-      ini_->GetBoolValue(section_, "lock_on_disconnect", true));
+  // Locking the host screen on disconnect is no longer implied: it now
+  // defaults to off. The previous implicit "true" is migrated once so an
+  // upgrade does not keep a value the user never chose.
+  if (ini_->GetValue(section_, "lock_on_disconnect_default_off", nullptr) == nullptr) {
+    lock_on_disconnect_.store(false);
+    ini_->SetBoolValue(section_, "lock_on_disconnect_default_off", true);
+    persist_config_migration = true;
+  } else {
+    lock_on_disconnect_.store(
+        ini_->GetBoolValue(section_, "lock_on_disconnect", false));
+  }
   trusted_devices_only_.store(
       ini_->GetValue(section_, "trusted_devices_only", nullptr) != nullptr &&
       ini_->GetBoolValue(section_, "trusted_devices_only", true));
@@ -334,7 +343,7 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents,
                      (preserve_enrollment_guard && MedeskEnrollmentGuard());
   const bool trusted = host.GetBoolValue(section_, "trusted_devices_only", false);
   if (guard && !trusted) return -1;
-  const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", true);
+  const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", false);
   MiniRtcSignalServerAddress address{};
   if (!IsValidTurnModeValue(turn) || codec < 0 || codec > 1 ||
       (self_hosted && (port < 1 || port > 65535 ||
