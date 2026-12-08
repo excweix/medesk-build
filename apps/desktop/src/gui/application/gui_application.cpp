@@ -115,6 +115,20 @@ namespace {
 
 using namespace std::chrono_literals;
 
+#if defined(_WIN32)
+// Keeps the machine and its display awake while a remote session is live.
+// A controlled PC that sleeps or powers the monitor down cannot answer the
+// login screen afterwards, which is what leaves the remote view stuck.
+void KeepSystemAwake(bool active) {
+  static bool current = false;
+  if (active == current) return;
+  current = active;
+  SetThreadExecutionState(
+      active ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+             : ES_CONTINUOUS);
+}
+#endif
+
 bool SupportsControlHandCursor([[maybe_unused]] const slint::Window& window) {
 #if defined(_WIN32)
   return LoadCursorW(nullptr, IDC_HAND) != nullptr;
@@ -1796,14 +1810,21 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                               slint::SharedString port,
                               slint::SharedString password, bool remember) {
     try {
-      (void)remember;
       ConnectLan(std::string(address), lan::ParsePort(std::string(port)),
-                 std::string(password), false);
+                 std::string(password), remember);
     } catch (const std::exception& error) {
       lan_error_ = error.what();
     }
     main->set_lan_connecting(lan_connecting_ != nullptr);
     main->set_lan_message(UiText(lan_error_));
+  });
+  main->on_lan_saved_password([this, main](slint::SharedString address) {
+    const auto port = lan::ParsePort(std::string(main->get_lan_remote_port()));
+    if (std::string(address).empty()) return slint::SharedString{};
+    // Same key ConnectLan uses for an address without a signed identity.
+    const auto target = MedeskLanCredentialTarget(std::string(address) + ":" +
+                                                  std::to_string(port));
+    return slint::SharedString(MedeskReadCredentialAt(target));
   });
   main->on_connect_requested(
       [this](slint::SharedString id) { ConnectFromUi(std::string(id)); });
@@ -2449,7 +2470,12 @@ void GuiApplication::Tick() {
 #endif
   if (exit_) {
     BeginShutdown();
-    if (ShutdownDrained()) slint::quit_event_loop();
+    if (ShutdownDrained()) {
+#if defined(_WIN32)
+      KeepSystemAwake(false);
+#endif
+      slint::quit_event_loop();
+    }
     return;
   }
   PollDiagnosticExport();
@@ -2458,6 +2484,10 @@ void GuiApplication::Tick() {
 #endif
   TickLan();
   TickControllerTrust();
+#if defined(_WIN32)
+  // Hold the system awake for the whole session, including the lock screen.
+  KeepSystemAwake(RemoteDesktopBusy());
+#endif
   if (LanAvailable()) {
     const auto address = lan_->identity().settings().value("address", "");
     ui_->main->set_lan_listen_all(lan_->identity().listen_all());
@@ -4352,11 +4382,9 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
       main->set_trusted_devices_notice("");
     }
     if (action == "open" || action == "close") {
-      // Grant both capabilities by default: one pairing covers remote desktop
-      // and keyboard/mouse sharing. Sharing is auto-dropped below when the
-      // Deskflow/LAN prerequisites are not met.
-      main->set_trust_grant_desktop(true);
-      main->set_trust_grant_share(true);
+      // One pairing covers remote desktop and keyboard sharing; sharing is
+      // dropped below only when the LAN prerequisites are missing, so the
+      // dialog no longer asks the user to pick permissions.
       main->set_trust_pairing_input("");
       SyncTrustedDevices();
       return;
@@ -4402,11 +4430,14 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
       } else if (action == "enrollment-issue") {
         const auto request_code = std::string(main->get_trust_pairing_input());
         const auto request = TrustedDevices::ParseEnrollmentRequest(request_code);
-        bool desktop = main->get_trust_grant_desktop();
-        bool share = main->get_trust_grant_share();
-        if (!request || (!desktop && !share) ||
+        // Pairing is a single authorization: a trusted device may use the
+        // remote desktop and keyboard sharing. Only the LAN-only capability is
+        // dropped, and only when the two computers cannot reach each other.
+        bool desktop = true;
+        bool share = true;
+        if (!request ||
             request->device.public_key == trusted_devices_->PublicKey()) {
-          code_error("请粘贴另一台电脑的申请码，核对指纹并选权限。", "Verify the other PC’s request and choose permissions.");
+          code_error("请粘贴另一台电脑的申请码，并核对指纹。", "Paste the other PC’s request and verify its fingerprint.");
           return;
         }
         const auto endpoint = request->endpoint
@@ -4418,7 +4449,6 @@ void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
                       request->endpoint.deskflow_pin.empty())) {
           if (desktop) {
             share = false;
-            main->set_trust_grant_share(false);
             code_notice("键鼠共享需两台都装 Deskflow 且在同一 IPv4 内网；本次仅授权远程桌面。",
                         "Sharing needs Deskflow on both PCs and the same IPv4 LAN; granted remote desktop only.");
           } else {
@@ -5416,7 +5446,7 @@ void GuiApplication::TickDeskflow() {
   if (!main->get_deskflow_running()) return;
   const auto peer = trusted_devices_ ? trusted_devices_->Find(deskflow_active_key_) : std::nullopt;
   const auto now = std::chrono::steady_clock::now();
-  bool stop = !peer || (deskflow_receiving_ ? !peer->share_in : !peer->share_out) ||
+  bool stop = !peer || !peer->endpoint ||
       peer->endpoint != deskflow_active_endpoint_ || !main->get_lan_mode() ||
       !deskflow_->running() || RemoteDesktopBusy();
   if (!stop && now >= deskflow_route_check_) {
@@ -5442,24 +5472,29 @@ void GuiApplication::DeskflowAction(const std::string& action, const std::string
     main->set_deskflow_status(UiText(t("键鼠共享已停止", "Keyboard sharing stopped")));
     return;
   }
-  if (!main->get_lan_mode()) return;
   main->set_deskflow_error("");
   try {
+    if (!main->get_lan_mode())
+      throw std::runtime_error(t("请先切换到内网；键鼠共享需要两台电脑在同一内网。",
+                                 "Switch to LAN mode first; sharing needs both computers on the same LAN."));
     const bool receive = action == "receiver" || action == "receiver-key";
     std::optional<TrustedDevices::Device> trusted;
     for (const auto& peer : trusted_devices_->List()) {
-      const bool match = receive ? (peer.share_in && (action != "receiver-key" || peer.public_key == device))
-          : (peer.share_out && peer.endpoint && Thumbnail::LanRecordId(peer.endpoint.lan_id) == device);
+      if (!peer.endpoint || peer.endpoint.deskflow_pin.empty()) continue;
+      // Cards identify a peer by its signed LAN record; older callers still
+      // pass the public key. Either one resolves to the same endpoint, and no
+      // per-device permission is consulted: sharing is an explicit action.
+      const bool match =
+          peer.public_key == device ||
+          Thumbnail::LanRecordId(peer.endpoint.lan_id) == device;
       if (!match) continue;
       if (trusted) { trusted.reset(); break; }
       trusted = peer;
     }
     if (!trusted) {
-      main->set_trusted_devices_open(true);
-      main->set_trusted_devices_notice(UiText(t(
-          "请先用远程桌面连接这台设备一次。连接成功后即可直接使用键鼠共享。",
-          "Connect to this computer with remote desktop once; keyboard sharing then needs no pairing.")));
-      SyncTrustedDevices();
+      main->set_offline_warning(UiText(t(
+          "请先用远程桌面连接这台设备一次，之后即可键鼠共享。",
+          "Connect to this computer once with remote desktop, then share input.")));
       return;
     }
     const auto directory = path_manager_->GetLogPath().parent_path() / "deskflow";
@@ -5506,7 +5541,7 @@ void GuiApplication::DeskflowAction(const std::string& action, const std::string
     deskflow_receiving_ = receive;
     main->set_deskflow_running(true);
     main->set_deskflow_active_device(UiText(deskflow_active_device_));
-    main->set_deskflow_status(UiText(t("键鼠共享已启动，仅接受已授权设备", "Sharing started; authorized computers only")));
+    main->set_deskflow_status(UiText(t("键鼠共享已启动", "Keyboard sharing started")));
     main->set_deskflow_open(false);
   } catch (const std::exception& error) {
     if (!main->get_deskflow_open()) main->set_offline_warning(UiText(error.what()));

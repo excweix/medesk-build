@@ -121,6 +121,9 @@ struct RemoteSession {
   bool streaming_ = false;
   bool p2p_mode_ = true;
   bool remember_password_ = false;
+  // Credential Manager target used by this attempt. LAN peers are keyed by
+  // their signed LAN identity instead of a cloud device ID.
+  std::string credential_target_;
   // LAN only: the signed endpoint was already exchanged for keyboard sharing.
   bool deskflow_pair_sent_ = false;
   char remote_password_[7] = "";

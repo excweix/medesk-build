@@ -127,6 +127,13 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool PrepareSharedGuiIdentity(bool import_existing);
   bool TrustedControllerAllowed(const std::string& remote_id);
   std::string MedeskCredentialTarget(const std::string& device_id) const;
+  // LAN peers have no cloud device ID; their credential is scoped to the
+  // signed LAN identity (or the endpoint, before they are trusted).
+  std::string MedeskLanCredentialTarget(const std::string& identity) const;
+  std::string MedeskReadCredentialAt(const std::string& target) const;
+  bool MedeskSaveCredentialAt(const std::string& target,
+                              const std::string& password) const;
+  void MedeskForgetCredentialAt(const std::string& target) const;
   std::string MedeskReadCredential(const std::string& device_id) const;
   bool MedeskSaveCredential(const std::string& device_id, const std::string& password) const;
   void MedeskForgetCredential(const std::string& device_id) const;

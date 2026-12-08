@@ -471,12 +471,16 @@ export component MainWindow inherits Window {
     public function request-lan-connection(address: string) {
         if !root.ip-direct-enabled || root.connection-pending || root.lan-connecting || root.lan-open { return; }
         root.lan-access-password = "";
-        root.lan-remember-password = false;
+        // Remember by default: a password typed once for this computer must not
+        // be requested again. The host can still be un-ticked in the prompt.
+        root.lan-remember-password = true;
         let error = root.lan-prepare-connect(address);
         root.connection-input-error = error == "Invalid LAN endpoint"
             ? GalleryStrings.texts[55]
             : LanStrings.error-message(error);
         if error == "" {
+            // A stored credential connects straight away instead of asking again.
+            root.lan-access-password = root.lan-saved-password(address);
             root.lan-open = true;
             if root.lan-remember-password && root.lan-access-password != "" && root.lan-retry-after == 0 {
                 root.submit-connection-password();
@@ -537,13 +541,14 @@ export component MainWindow inherits Window {
     in-out property <bool> lan-connecting;
     in-out property <int> lan-retry-after;
     in-out property <string> lan-access-password;
-    in-out property <bool> lan-remember-password;
+    in-out property <bool> lan-remember-password: true;
     in-out property <string> lan-new-password;
     in-out property <string> lan-message;
     callback lan-reset-password;
     callback lan-copy-text(string) -> bool;
     callback lan-cancel-connect;
     callback lan-prepare-connect(string) -> string;
+    callback lan-saved-password(string) -> string;
     callback lan-connect(string, string, string, bool);
     private property <bool> prompt-password-required: root.lan-open || root.connection-password-required;
     private property <bool> prompt-validating: root.lan-open ? root.lan-connecting : root.connection-validating;
@@ -640,7 +645,7 @@ export component MainWindow inherits Window {
     in property <bool> connection-password-required: false;
     in property <bool> connection-validating: false;
     in-out property <string> connection-password: "";
-    in-out property <bool> connection-remember-password: false;
+    in-out property <bool> connection-remember-password: true;
     in property <bool> permission-dialog-open: false;
     in property <bool> mac-permission-settings-visible: false;
     in property <bool> permission-migration-running: false;
@@ -712,8 +717,6 @@ export component MainWindow inherits Window {
     in property <string> trust-copy-notice;
     in-out property <string> trust-pairing-input;
     in property <bool> trust-enrollment-available: false;
-    in-out property <bool> trust-grant-desktop: true;
-    in-out property <bool> trust-grant-share: true;
     callback trust-action(string, string, string);
     in-out property <string> file-save-path: "";
     in-out property <string> server-host: "";
@@ -1799,6 +1802,7 @@ export component MainWindow inherits Window {
                                     {label: GalleryStrings.texts[30], enabled: false},
                                     {label: GalleryStrings.texts[95], enabled: true},
                                     {label: root.deskflow-layout, enabled: true},
+                                    {label: root.deskflow-cn ? "接受此设备的键鼠" : "Accept input from this PC", enabled: true},
                                 ];
                                 private property <[GalleryMenuItem]> ordinary-items: [
                                     {label: GalleryStrings.texts[35], enabled: true},
@@ -1808,7 +1812,7 @@ export component MainWindow inherits Window {
                                 items: connection-card.share-visible ? self.share-items : self.ordinary-items;
                                 // The item model determines row count; extra icons are unused.
                                 // A ternary over different-size literal models does not compile in C++.
-                                item-icons: [FontAwesomeIcons.pen, FontAwesomeIcons.tags, FontAwesomeIcons.trash-can, FontAwesomeIcons.keyboard];
+                                item-icons: [FontAwesomeIcons.pen, FontAwesomeIcons.tags, FontAwesomeIcons.trash-can, FontAwesomeIcons.keyboard, FontAwesomeIcons.keyboard];
                                 destructive-index: 2;
                                 opened => { root.recent-tooltip-visible = false; root.copy-feedback = CopyFeedback.idle; }
                                 selected(action) => {
@@ -1824,6 +1828,8 @@ export component MainWindow inherits Window {
                                         root.delete-open = true;
                                     } else if action == 3 && connection-card.share-visible {
                                         root.deskflow-action("settings", connection.remote-id);
+                                    } else if action == 4 && connection-card.share-visible {
+                                        root.deskflow-action("receiver", connection.remote-id);
                                     }
                                 }
                             }
@@ -2384,8 +2390,8 @@ export component MainWindow inherits Window {
                 }
                 Text {
                     height: 29px; font-size: 11px; wrap: word-wrap; color: WorkbenchStyle.muted;
-                    text: root.deskflow-cn ? "授权在「可信设备」管理；此处只设置屏幕位置。"
-                        : "Set permissions in Trusted devices. This dialog only changes screen position.";
+                    text: root.deskflow-cn ? "两台电脑用远程桌面连接过一次即可共享；此处只设置屏幕位置。"
+                        : "Computers that have connected once can share input. This dialog only sets the screen position.";
                 }
                 if !root.deskflow-receive: HorizontalLayout {
                     height: 30px; spacing: 5px;
@@ -2876,8 +2882,6 @@ export component MainWindow inherits Window {
         copy-error: root.trust-copy-error;
         copy-notice: root.trust-copy-notice;
         enrollment-available: root.trust-enrollment-available;
-        grant-desktop <=> root.trust-grant-desktop;
-        grant-share <=> root.trust-grant-share;
         pairing-input <=> root.trust-pairing-input;
         close => { root.trust-action("close", "", ""); root.trusted-devices-open = false; }
         action(action, id, key) => { root.trust-action(action, id, key); }

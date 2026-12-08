@@ -1,3 +1,5 @@
+#include <cstring>
+
 #include <display_stream_id.h>
 
 #include "rd_log.h"
@@ -139,8 +141,17 @@ void GuiRuntime::InitializeLan() {
     if (session->incoming) {
       std::unique_lock lock(remote_sessions_mutex_);
       lan_controllers_.erase(session->key);
-    } else if (auto props = FindRemoteSession(session->key))
+    } else if (auto props = FindRemoteSession(session->key)) {
+      // A rejected password must not be replayed from the credential store on
+      // the next attempt; drop it and let the prompt ask again.
+      if (session->error == "InvalidCredentials" &&
+          !props->credential_target_.empty()) {
+        MedeskForgetCredentialAt(props->credential_target_);
+        std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
+        props->remember_password_ = false;
+      }
       CloseRemoteSession(props);
+    }
   };
   try {
     lan_ = std::make_unique<lan::SessionManager>(
@@ -182,11 +193,21 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
     return;
   try {
     auto props = std::make_shared<RemoteSession>();
+    // LAN peers are keyed by their signed identity once known, otherwise by the
+    // endpoint that was typed. Either way "remember password" applies here too.
+    const std::string identity =
+        trusted ? std::string(trusted->endpoint.lan_id) : (address + ":" + std::to_string(port));
+    props->credential_target_ = MedeskLanCredentialTarget(identity);
+    if (!lan::ValidPassword(password) && !props->credential_target_.empty())
+      password = MedeskReadCredentialAt(props->credential_target_);
+    if (lan::ValidPassword(password)) {
+      const auto width = std::min(sizeof(props->remote_password_) - 1, password.size());
+      std::memcpy(props->remote_password_, password.data(), width);
+      remember_password = true;
+    }
     props->remember_password_ = remember_password;
-    if (remember_password && lan::ValidPassword(password))
-      std::memcpy(props->remote_password_, password.data(), password.size());
     auto session = trusted
-        ? lan_->Connect(address, port, {}, trusted->public_key,
+        ? lan_->Connect(address, port, password, trusted->public_key,
                         trusted->endpoint.lan_certificate, trusted->endpoint.lan_id)
         : lan_->Connect(address, port, std::move(password));
     lan_connecting_ = session;

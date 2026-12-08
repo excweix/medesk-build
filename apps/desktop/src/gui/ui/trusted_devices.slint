@@ -41,7 +41,7 @@ export global TrustStrings {
     in property <string> receive-share: "Receive input";
     in property <string> enrollment-request: "Copy enrollment request";
     in property <string> enrollment-issue: "Issue pairing code";
-    in property <string> enrollment-help: "Copy the request on the controller. On the host, verify the fingerprint, choose permissions and issue. Import the code on the controller. A paired device then connects over LAN or the Internet without typing the host password.";
+    in property <string> enrollment-help: "Copy the request on the controller, paste it on the host and press Pair, then paste the resulting code back on the controller. Pairing only allows the peer to connect.";
 }
 
 component FingerprintBlock inherits Rectangle {
@@ -121,8 +121,6 @@ export component TrustedDevicesDialog inherits Rectangle {
     in property <[TrustedDeviceEntry]> candidates;
     in property <string> local-fingerprint;
     in property <bool> enrollment-available;
-    in-out property <bool> grant-desktop: true;
-    in-out property <bool> grant-share: true;
     in property <string> error;
     in property <string> notice;
     in property <string> copy-error;
@@ -200,8 +198,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                                 SettingsButton {
                                     height: 29px; quiet: true;
                                     text: TrustStrings.enrollment-issue;
-                                    enabled: root.pairing-input != "" && root.local-fingerprint != ""
-                                        && (root.grant-desktop || root.grant-share);
+                                    enabled: root.pairing-input != "" && root.local-fingerprint != "";
                                     clicked => { root.action("enrollment-issue", "", ""); }
                                 }
                             }
@@ -246,21 +243,6 @@ export component TrustedDevicesDialog inherits Rectangle {
                         DeviceRow {
                             device: device; action-text: TrustStrings.remove;
                             action => { root.action("remove", device.remote-id, device.public-key); }
-                        }
-                        if device.desktop || device.share: HorizontalLayout {
-                            spacing: 6px; padding-left: 8px;
-                            if device.desktop: SettingsButton {
-                                text: TrustStrings.revoke-desktop; height: 26px; quiet: true;
-                                clicked => { root.action("revoke-desktop", "", device.public-key); }
-                            }
-                            if device.share: SettingsButton {
-                                text: TrustStrings.revoke-share; height: 26px; quiet: true;
-                                clicked => { root.action("revoke-share", "", device.public-key); }
-                            }
-                            if device.receive-share: SettingsButton {
-                                text: TrustStrings.receive-share; height: 26px; quiet: true;
-                                clicked => { root.action("receive-share", "", device.public-key); }
-                            }
                         }
                     }
                 }

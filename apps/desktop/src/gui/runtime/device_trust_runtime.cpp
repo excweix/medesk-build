@@ -35,12 +35,23 @@ std::string GuiRuntime::MedeskCredentialTarget(const std::string& device_id) con
          nlohmann::json::array({host, port, device_id, key}).dump(-1, ' ', true);
 }
 
-std::string GuiRuntime::MedeskReadCredential(const std::string& device_id) const {
+std::string GuiRuntime::MedeskLanCredentialTarget(const std::string& identity) const {
+  if (!config_center_ || identity.empty()) return {};
+  const bool self_hosted = config_center_->IsSelfHosted();
+  const std::string host = self_hosted ? config_center_->GetSignalServerHost()
+                                       : config_center_->GetDefaultServerHost();
+  const unsigned port = self_hosted
+                            ? static_cast<unsigned>(config_center_->GetSignalServerPort())
+                            : static_cast<unsigned>(config_center_->GetDefaultSignalServerPort());
+  // Scoped to the Windows user, this signal server and the peer's LAN identity,
+  // so a renamed machine or a reused address cannot inherit a password.
+  return "medesk:lan-v1/" +
+         nlohmann::json::array({host, port, identity}).dump(-1, ' ', true);
+}
+
+std::string GuiRuntime::MedeskReadCredentialAt(const std::string& target) const {
 #ifdef _WIN32
-  const auto target = MedeskCredentialTarget(device_id);
   if (target.empty()) return {};
-  // "Remember password" is an explicit per-device choice. The ask-every-time
-  // policy must not silently empty a credential the user asked us to keep.
   const std::wstring wide(target.begin(), target.end());
   PCREDENTIALW credential = nullptr;
   if (!CredReadW(wide.c_str(), CRED_TYPE_GENERIC, 0, &credential)) return {};
@@ -55,18 +66,16 @@ std::string GuiRuntime::MedeskReadCredential(const std::string& device_id) const
   CredFree(credential);
   return password;
 #else
-  (void)device_id;
+  (void)target;
   return {};
 #endif
 }
 
-bool GuiRuntime::MedeskSaveCredential(const std::string& device_id,
-                                     const std::string& password) const {
+bool GuiRuntime::MedeskSaveCredentialAt(const std::string& target,
+                                        const std::string& password) const {
 #ifdef _WIN32
-  if (password.empty() || password.size() > 6 ||
+  if (target.empty() || password.empty() || password.size() > 6 ||
       password.find('\0') != std::string::npos) return false;
-  const auto target = MedeskCredentialTarget(device_id);
-  if (target.empty()) return false;
   std::wstring wide(target.begin(), target.end());
   CREDENTIALW credential{};
   credential.Type = CRED_TYPE_GENERIC;
@@ -75,24 +84,44 @@ bool GuiRuntime::MedeskSaveCredential(const std::string& device_id,
   credential.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char*>(password.data()));
   credential.Persist = CRED_PERSIST_LOCAL_MACHINE;  // Per Windows user; not roaming.
   if (CredWriteW(&credential, 0)) return true;
-  LOG_WARN("medesk could not save the authorized device credential");
+  LOG_WARN("medesk could not save the device credential");
   return false;
 #else
-  (void)device_id;
+  (void)target;
   (void)password;
   return false;
 #endif
 }
 
-void GuiRuntime::MedeskForgetCredential(const std::string& device_id) const {
+void GuiRuntime::MedeskForgetCredentialAt(const std::string& target) const {
 #ifdef _WIN32
-  const auto target = MedeskCredentialTarget(device_id);
   if (target.empty()) return;
   const std::wstring wide(target.begin(), target.end());
   CredDeleteW(wide.c_str(), CRED_TYPE_GENERIC, 0);
 #else
-  (void)device_id;
+  (void)target;
 #endif
+}
+
+std::string GuiRuntime::MedeskReadCredential(const std::string& device_id) const {
+  const auto target = MedeskCredentialTarget(device_id);
+  if (target.empty()) return {};
+  // "Remember password" is an explicit per-device choice. The ask-every-time
+  // policy must not silently empty a credential the user asked us to keep.
+  return MedeskReadCredentialAt(target);
+}
+
+bool GuiRuntime::MedeskSaveCredential(const std::string& device_id,
+                                     const std::string& password) const {
+  const auto target = MedeskCredentialTarget(device_id);
+  if (target.empty()) return false;
+  return MedeskSaveCredentialAt(target, password);
+}
+
+void GuiRuntime::MedeskForgetCredential(const std::string& device_id) const {
+  const auto target = MedeskCredentialTarget(device_id);
+  if (target.empty()) return;
+  MedeskForgetCredentialAt(target);
 }
 
 void GuiRuntime::InitializeTrustedDevices(const std::filesystem::path& directory) {
@@ -302,9 +331,20 @@ bool GuiRuntime::HandleDeskflowPairMessage(const std::string& remote_id,
 #ifdef _WIN32
   try {
     if (message.value("version", 0) != 1) return true;
-    const auto props = FindRemoteSession(remote_id);
-    if (!props || props->closing_ || !props->lan_session_) return true;
-    const auto& session = props->lan_session_;
+    // A viewer session lives in remote_sessions_; the computer being controlled
+    // keeps its controller in lan_controllers_. Both sides must learn the
+    // endpoint, otherwise only the machine that dialed out could share.
+    std::shared_ptr<lan::Session> session;
+    if (const auto props = FindRemoteSession(remote_id)) {
+      if (props->closing_ || !props->lan_session_) return true;
+      session = props->lan_session_;
+    } else {
+      std::shared_lock lock(remote_sessions_mutex_);
+      const auto it = lan_controllers_.find(remote_id);
+      if (it == lan_controllers_.end() || !it->second.session) return true;
+      session = it->second.session;
+    }
+    if (!session) return true;
     std::string peer_address = session->incoming
         ? (session->channel ? session->channel->remote_address : std::string{})
         : session->target.address;
@@ -327,16 +367,17 @@ bool GuiRuntime::HandleDeskflowPairMessage(const std::string& remote_id,
     if (trusted_devices_) {
       const auto existing = trusted_devices_->Find(device.public_key);
       if (existing) {
-        // A paired record keeps the permissions the user chose there.
-        if (existing->endpoint) return true;
         auto updated = *existing;
+        // Keep whatever this record already allows, but always refresh the
+        // endpoint: a peer that moved to another address must stay reachable.
         updated.endpoint = endpoint;
-        AddTrustedDevice(updated);
+        if (!existing->endpoint || existing->endpoint != endpoint)
+          AddTrustedDevice(updated);
         return true;
       }
     }
     if (AddTrustedDevice(device)) {
-      LOG_INFO("Keyboard sharing authorized by the authenticated LAN connection");
+      LOG_INFO("Keyboard sharing endpoint learned from the authenticated LAN session");
     }
   } catch (const std::exception& error) {
     LOG_WARN("Ignored invalid keyboard sharing pairing: {}", error.what());

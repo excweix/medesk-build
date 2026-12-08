@@ -77,10 +77,10 @@ inline int ApplyMainWindowStrings(
   trust.set_revoke_share(Text(trust_cn ? "撤销键鼠" : "Revoke sharing"));
   trust.set_receive_share(Text(trust_cn ? "接收键鼠" : "Receive input"));
   trust.set_enrollment_request(Text(trust_cn ? "复制申请码" : "Copy pairing request"));
-  trust.set_enrollment_issue(Text(trust_cn ? "授权并签发" : "Approve and issue"));
+  trust.set_enrollment_issue(Text(trust_cn ? "配对" : "Pair"));
   trust.set_enrollment_help(Text(trust_cn
-      ? "主控复制申请码；被控核对指纹、勾选权限并签发；主控导入。配对只负责授权与「仅允许信任设备」，连接时仍需密码，勾选「记住密码」后只需输入一次。"
-      : "Copy the request on the controller, verify it on the host, choose permissions and issue, then import on the controller. Pairing only grants access and drives \"trusted devices only\"; the host password is still requested, and \"remember password\" keeps it to one entry."));
+      ? "主控复制申请码，被控粘贴后点「配对」，再把配对码交回主控粘贴。配对的作用是允许对方连接，以及「仅允许信任设备」时放行；不涉及逐项授权。"
+      : "Copy the request on the controller; paste it on the host and press Pair; paste the resulting code back on the controller. Pairing only allows the peer to connect and satisfies \"trusted devices only\"."));
 
   trust.set_empty(Text(localization::Literal("暂无可信设备", language)));
   trust.set_candidates(Text(localization::Literal("可添加的已连接设备", language)));
