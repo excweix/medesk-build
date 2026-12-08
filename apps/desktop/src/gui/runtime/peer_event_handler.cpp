@@ -419,6 +419,14 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->connection_established_ = true;
         props->was_connected_ = true;
         props->recent_connection_dirty_ = true;
+        // Persist the password only after the host accepted the session, so a
+        // mistyped entry never overwrites a working credential. LAN sessions
+        // keep their own endpoint identity and are not auto-filled.
+        if (props->remember_password_ && !props->lan_session_ &&
+            props->remote_password_[0]) {
+          runtime->MedeskSaveCredential(props->remote_id_,
+                                        props->remote_password_);
+        }
         if (!props->wall_managed_) runtime->start_keyboard_capturer_ = true;
         break;
       }
