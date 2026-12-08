@@ -152,6 +152,12 @@ inline int ApplyMainWindowStrings(
   strings.set_privacy_local_unlock(Text(localization::privacy_local_unlock[language]));
   strings.set_privacy_on_connect(Text(localization::privacy_on_connect[language]));
   strings.set_lock_on_disconnect(Text(localization::lock_on_disconnect[language]));
+  strings.set_allow_being_controlled_label(
+      Text(localization::allow_being_controlled[language]));
+  strings.set_allow_keyboard_sharing_label(
+      Text(localization::allow_keyboard_sharing[language]));
+  strings.set_hide_when_controlled_label(
+      Text(localization::hide_when_controlled[language]));
   strings.set_file_save_path(
       Text(localization::file_transfer_save_path[language]));
   strings.set_default_desktop(Text(localization::default_desktop[language]));

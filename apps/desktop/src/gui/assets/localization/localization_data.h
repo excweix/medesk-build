@@ -70,6 +70,10 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"停留翻页，松开取消", {"停留翻页，松开取消", "Hold to turn page; release to cancel", "Удерживайте для перелистывания; отпустите для отмены", "停留翻頁，鬆開取消", "長押ししてページをめくります。リリースしてキャンセルする", "페이지를 넘기려면 길게 누르세요. 취소하다", "Halten Sie gedrückt, um die Seite umzublättern. Freigabe zum Abbrechen", "Maintenez enfoncé pour tourner la page ; libérer pour annuler", "Mantenga presionado para pasar la página; liberar para cancelar", "Segure para virar a página; liberar para cancelar"}},
   {"允许共享此 Mac 的屏幕画面", {"允许共享此 Mac 的屏幕画面", "Allow sharing this Mac’s screen", "Разрешить показ экрана этого Mac", "允許共享此 Mac 的螢幕畫面", "この Mac の画面の共有を許可する", "이 Mac의 화면 공유를 허용합니다", "Erlauben Sie die Freigabe des Bildschirms dieses Mac", "Autoriser le partage de l'écran de ce Mac", "Permitir compartir la pantalla de esta Mac", "Permitir compartilhar a tela deste Mac"}},
   {"允许被控时解锁隐私屏", {"允许被控时解锁隐私屏", "Allow privacy screen unlock while controlled", "Разрешить разблокировку приватного экрана при удалённом управлении", "允許被控時解鎖隱私屏", "制御中にプライバシー画面のロック解除を許可する", "제어되는 동안 개인 정보 보호 화면 잠금 해제 허용", "Entsperren des Sichtschutzbildschirms während der Steuerung zulassen", "Autoriser le déverrouillage de l'écran de confidentialité pendant le contrôle", "Permitir el desbloqueo de la pantalla de privacidad mientras está controlado", "Permitir desbloqueio da tela de privacidade enquanto controlado"}},
+  {"允许被控制", {"允许被控制", "Allow being controlled", "Разрешить управление этим ПК", "允許被控制", "この PC の操作を許可する", "이 PC의 제어 허용", "Steuerung dieses PCs zulassen", "Autoriser le contrôle de ce PC", "Permitir que controlen este PC", "Permitir controlar este PC"}},
+  {"允许被键鼠共享", {"允许被键鼠共享", "Allow keyboard and mouse sharing", "Разрешить общий доступ к клавиатуре и мыши", "允許被鍵鼠共享", "キーボードとマウスの共有を許可する", "키보드 및 마우스 공유 허용", "Tastatur- und Mausfreigabe zulassen", "Autoriser le partage clavier et souris", "Permitir compartir teclado y ratón", "Permitir compartilhamento de teclado e mouse"}},
+  {"被控隐藏", {"被控隐藏", "Hide when controlled", "Скрывать при управлении", "被控隱藏", "制御中は隠す", "제어 중 숨기기", "Bei Steuerung ausblenden", "Masquer pendant le contrôle", "Ocultar al ser controlado", "Ocultar quando controlado"}},
+  {"对方已关闭「允许被控制」", {"对方已关闭「允许被控制」", "The other PC has disabled incoming control", "Другой ПК запретил удалённое управление", "對方已關閉「允許被控制」", "相手の PC が「操作を許可」を無効にしています", "상대 PC가 '제어 허용'을 비활성화했습니다", "Der andere PC hat eingehende Steuerung deaktiviert", "L'autre PC a désactivé le contrôle entrant", "El otro PC ha desactivado el control entrante", "O outro PC desativou o controle de entrada"}},
   {"允许远程键盘和鼠标控制", {"允许远程键盘和鼠标控制", "Allow remote keyboard and mouse input", "Разрешить удалённый ввод с клавиатуры и мыши", "允許遠端鍵盤和滑鼠控制", "リモートのキーボードとマウスの入力を許可する", "원격 키보드 및 마우스 입력 허용", "Remote-Tastatur- und Mauseingabe zulassen", "Autoriser la saisie au clavier et à la souris à distance", "Permitir la entrada remota de teclado y mouse", "Permitir entrada remota de teclado e mouse"}},
   {"全屏", {"全屏", "Fullscreen", "На весь экран", "全屏", "フルスクリーン", "전체화면", "Vollbild", "Plein écran", "Pantalla completa", "Tela cheia"}},
   {"全选", {"全选", "Select all", "Выбрать все", "全選", "全て選択", "모두 선택", "Alles auswählen", "Sélectionner tout", "Seleccionar todo", "Selecionar tudo"}},
@@ -232,6 +236,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"无此 ID", {"无此 ID", "No such ID", "ID не найден", "無此 ID", "そのようなIDはありません", "해당 아이디가 없습니다.", "Kein solcher Ausweis", "Aucune pièce d'identité de ce type", "No existe tal identificación", "Não existe tal ID"}},
   {"无法使用此端口，", {"无法使用此端口，", "Cannot use this port.", "Порт недоступен.", "無法使用此埠，", "このポートは使用できません。", "이 포트를 사용할 수 없습니다.", "Dieser Port kann nicht verwendet werden.", "Impossible d'utiliser ce port.", "No se puede utilizar este puerto.", "Não é possível usar esta porta."}},
   {"无法保存 IP 连接设置，请重试。", {"无法保存 IP 连接设置，请重试。", "Could not save IP connection settings. Try again.", "Не удалось сохранить настройки подключения по IP. Повторите попытку.", "無法儲存 IP 連線設定，請重試。", "IP接続設定を保存できませんでした。もう一度やり直してください。", "IP 연결 설정을 저장할 수 없습니다. 다시 시도해 보세요.", "IP-Verbindungseinstellungen konnten nicht gespeichert werden. Versuchen Sie es erneut.", "Impossible d'enregistrer les paramètres de connexion IP. Essayer à nouveau.", "No se pudo guardar la configuración de la conexión IP. Intentar otra vez.", "Não foi possível salvar as configurações de conexão IP. Tente novamente."}},
+  {"无法保存被控设置，请重试。", {"无法保存被控设置，请重试。", "Could not save the controlled-access settings. Try again.", "Не удалось сохранить настройки управления. Повторите попытку.", "無法儲存被控設定，請重試。", "リモート操作設定を保存できませんでした。もう一度やり直してください。", "제어 설정을 저장할 수 없습니다. 다시 시도해 보세요.", "Die Einstellungen für den Zugriff konnten nicht gespeichert werden. Versuchen Sie es erneut.", "Impossible d'enregistrer les paramètres d'accès. Essayer à nouveau.", "No se pudo guardar la configuración de acceso. Intentar otra vez.", "Não foi possível salvar as configurações de acesso. Tente novamente."}},
   {"无法保存密码修改记录，未提交修改。请检查日志。", {"无法保存密码修改记录，未提交修改。请检查日志。", "Unable to save password recovery record; no change submitted. Check the log.", "Не удалось сохранить запись восстановления пароля. Изменение не отправлено. Проверьте журнал.", "無法儲存密碼修改記錄，未提交修改。請檢查日誌。", "パスワード回復記録を保存できません。変更は送信されませんでした。ログを確認してください。", "비밀번호 복구 기록을 저장할 수 없습니다. 변경사항이 제출되지 않았습니다. 로그를 확인하세요.", "Der Datensatz zur Passwortwiederherstellung konnte nicht gespeichert werden. Keine Änderung eingereicht. Überprüfen Sie das Protokoll.", "Impossible d'enregistrer l'enregistrement de récupération du mot de passe ; aucun changement soumis. Vérifiez le journal.", "No se puede guardar el registro de recuperación de contraseña; no se envió ningún cambio. Consulta el registro.", "Não foi possível salvar o registro de recuperação de senha; nenhuma alteração enviada. Verifique o registro."}},
   {"无法保存断开后锁屏设置，请重试。", {"无法保存断开后锁屏设置，请重试。", "Could not save lock-on-disconnect settings. Try again.", "Не удалось сохранить настройку блокировки при отключении. Повторите попытку.", "無法儲存斷開後鎖屏設定，請重試。", "切断時ロック設定を保存できませんでした。もう一度やり直してください。", "연결 해제 시 잠금 설정을 저장할 수 없습니다. 다시 시도해 보세요.", "Lock-on-Disconnect-Einstellungen konnten nicht gespeichert werden. Versuchen Sie es erneut.", "Impossible d'enregistrer les paramètres de verrouillage à la déconnexion. Essayer à nouveau.", "No se pudo guardar la configuración de bloqueo al desconectar. Intentar otra vez.", "Não foi possível salvar as configurações de bloqueio ao desconectar. Tente novamente."}},
   {"无法保存本地阅读状态，请重试。", {"无法保存本地阅读状态，请重试。", "Unable to save reading status locally. Please try again.", "Не удалось сохранить статус чтения локально. Повторите попытку.", "無法儲存本地閱讀狀態，請重試。", "読み取りステータスをローカルに保存できません。もう一度試してください。", "읽기 상태를 로컬에 저장할 수 없습니다. 다시 시도해 주세요.", "Lesestatus kann nicht lokal gespeichert werden. Bitte versuchen Sie es erneut.", "Impossible d'enregistrer l'état de lecture localement. Veuillez réessayer.", "No se puede guardar el estado de lectura localmente. Por favor inténtalo de nuevo.", "Não é possível salvar o status de leitura localmente. Por favor, tente novamente."}},
@@ -784,6 +789,9 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"enable_daemon", "启用守护进程"},
   {"privacy_on_connect", "被连接时开启隐私屏"},
   {"lock_on_disconnect", "连接断开后锁屏"},
+  {"allow_being_controlled", "允许被控制"},
+  {"allow_keyboard_sharing", "允许被键鼠共享"},
+  {"hide_when_controlled", "被控隐藏"},
   {"takes_effect_after_restart", "重启后生效"},
   {"select_file", "选择文件发送"},
   {"file_transfer_progress", "文件传输进度"},
@@ -1071,6 +1079,7 @@ inline constexpr const char* kSlintLiterals[] = {
   "所有接口共用一个端口，包括 VPN。分享时请选择实际 IP；关闭后恢复各 IP 的独立端口。",
   "最小化时暂停视频",
   "控制窗口最小化时暂停接收视频，降低本机解码资源占用。",
+  "对方已关闭「允许被控制」",
 };
 }  // namespace detail
 
@@ -1298,6 +1307,9 @@ inline constexpr const char* kSlintLiterals[] = {
   X(enable_daemon) \
   X(privacy_on_connect) \
   X(lock_on_disconnect) \
+  X(allow_being_controlled) \
+  X(allow_keyboard_sharing) \
+  X(hide_when_controlled) \
   X(takes_effect_after_restart) \
   X(select_file) \
   X(file_transfer_progress) \

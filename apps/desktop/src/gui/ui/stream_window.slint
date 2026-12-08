@@ -340,7 +340,7 @@ export component StreamWindow inherits Window {
     in property <bool> video-settings-enabled: false;
     in property <string> video-settings-feedback: "";
     in-out property <int> video-quality-index: 2;
-    in-out property <int> frame-rate-index: 1;
+    in-out property <int> frame-rate-index: 0;
     in-out property <int> adaptation-policy-index: 1;
     callback change-video-settings(int, int, int);
     in property <[string]> remote-resolutions;

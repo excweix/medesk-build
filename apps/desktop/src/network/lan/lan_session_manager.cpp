@@ -491,6 +491,10 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
   if (s->phase == Session::AwaitTrustProof) {
     Check(type == "trust_proof" && j.at("request_id") == s->auth_request &&
           !j.contains("session_id") && !j.contains("seq") && hooks_.verify);
+    if (hooks_.allow_control && !hooks_.allow_control()) {
+      Fail(s, "ControlDisabled");
+      return;
+    }
     s->trust_key = hooks_.verify(j.at("proof"), s->trust_nonce);
     s->trust_nonce.clear();
     if (s->trust_key.empty() || !hooks_.still_trusted || !hooks_.still_trusted(s->trust_key, true, s->channel->remote_address)) {
@@ -503,6 +507,10 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
   if (s->phase == Session::AwaitAuth && type == "trust_begin") {
     Check(!j.contains("session_id") && !j.contains("seq") && Id(j.at("request_id")) &&
           hooks_.verify && hooks_.still_trusted);
+    if (hooks_.allow_control && !hooks_.allow_control()) {
+      Fail(s, "ControlDisabled");
+      return;
+    }
     Capable(j, s->channel->remote_address.find(':') != std::string::npos);
     s->auth_request = j.at("request_id");
     const auto delay = credential_work_limiter_.Admit(s->channel->remote_address);
@@ -516,6 +524,10 @@ void SessionManager::Message(const SessionPtr& s, const std::string& text) {
     Check(type == "auth" && !j.contains("session_id") && !j.contains("seq") &&
           Id(j.at("request_id")) && j.at("password").is_string() &&
           !j.contains("share") && !j.contains("proof"));
+    if (hooks_.allow_control && !hooks_.allow_control()) {
+      Fail(s, "ControlDisabled");
+      return;
+    }
     Capable(j, s->channel->remote_address.find(':') != std::string::npos);
     s->auth_request = j.at("request_id");
     auto& submitted = j["password"].get_ref<std::string&>();

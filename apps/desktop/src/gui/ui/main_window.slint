@@ -1,5 +1,6 @@
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
-import { TrustedDevicesDialog, TrustedDeviceEntry, TrustStrings } from "trusted_devices.slint";
+import { TrustStrings } from "trusted_devices.slint";
+import { ControllerEntry, ServerStrings } from "server_window.slint";
 import { LanStrings } from "lan_strings.slint";
 import { AboutPanel, AboutPage, AboutComponent, AboutStrings, AboutNavigationRow, AboutNavigationGroup, AboutRowSeparator } from "about_panel.slint";
 import { UiRadius } from "ui_radius.slint";
@@ -38,8 +39,6 @@ export struct ReleaseNoteBlock {
 export enum UpdateCheckStatus { idle, checking, up-to-date, available, failed }
 export enum AutostartStatus { checking, enabled, disabled, unsupported, failed }
 enum CopyFeedback { idle, success, failed }
-enum SponsorPlatform { afdian, kofi, github }
-
 export global UiStrings {
     in-out property <string> window-minimize: "Minimize";
     in-out property <string> window-close: "Close window";
@@ -57,10 +56,6 @@ export global UiStrings {
     in-out property <string> connect: "Connect";
     in-out property <string> settings: "Settings";
     in-out property <string> about: "About";
-    in-out property <string> sponsorship-title: "Sponsorship";
-    in-out property <string> sponsorship-message;
-    in-out property <string> sponsorship-dismiss-hint;
-    in-out property <string> sponsor-via-afdian: "AFDIAN";
     in-out property <string> ok: "OK";
     in-out property <string> cancel: "Cancel";
     in-out property <string> save: "Save";
@@ -80,6 +75,9 @@ export global UiStrings {
     in-out property <string> save-remote-previews: "Save remote screen previews";
     in-out property <string> unknown-platform: "Unknown platform";
     in-out property <string> privacy-local-unlock: "Allow privacy screen unlock while controlled";
+    in-out property <string> allow-being-controlled-label: "Allow being controlled";
+    in-out property <string> allow-keyboard-sharing-label: "Allow keyboard and mouse sharing";
+    in-out property <string> hide-when-controlled-label: "Hide when controlled";
     in-out property <string> privacy-on-connect: "Privacy screen on connect";
     in-out property <string> lock-on-disconnect: "Lock screen on disconnect";
     in-out property <string> file-save-path: "File save path";
@@ -145,48 +143,6 @@ export global UiStrings {
     in-out property <string> release-date-label: "Release Date: ";
 }
 
-// Keep sponsor labels, order, and sizing consistent across dialogs.
-component SponsorshipSection inherits VerticalLayout {
-    in property <bool> show-title: true;
-    callback open-afdian;
-    callback open-kofi;
-    callback open-github;
-    vertical-stretch: 0;
-    spacing: 10px;
-    if root.show-title: Text {
-        text: UiStrings.sponsorship-title;
-        color: WorkbenchStyle.text; font-size: 12px; font-weight: 600;
-        wrap: word-wrap;
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        for platform in (GalleryStrings.language == 0
-            ? [SponsorPlatform.afdian, SponsorPlatform.kofi, SponsorPlatform.github]
-            : [SponsorPlatform.kofi, SponsorPlatform.github, SponsorPlatform.afdian]): Rectangle {
-            // Size to the label, icon, and padding, then share extra row space.
-            min-width: sponsor-label-metrics.preferred-width + 56px;
-            preferred-width: self.min-width;
-            horizontal-stretch: 1;
-            height: 32px;
-            SettingsButton {
-                width: parent.width; height: parent.height;
-                icon: platform == SponsorPlatform.afdian ? @image-url("icons/sponsors/afdian.png")
-                    : platform == SponsorPlatform.kofi ? @image-url("icons/sponsors/kofi.png")
-                    : @image-url("icons/sponsors/github.svg");
-                text: platform == SponsorPlatform.afdian ? UiStrings.sponsor-via-afdian
-                    : platform == SponsorPlatform.kofi ? "Ko-fi" : "GitHub Sponsors";
-                sponsor-label-metrics := Text {
-                    visible: false; text: parent.text; font-size: 12px;
-                }
-                clicked => {
-                    if platform == SponsorPlatform.afdian { root.open-afdian(); }
-                    else if platform == SponsorPlatform.kofi { root.open-kofi(); }
-                    else { root.open-github(); }
-                }
-            }
-        }
-    }
-}
 
 // Prompt copy in modal dialogs sits slightly low in the legacy ImGui layout.
 // Offset only the rendered text so input fields and action buttons keep their
@@ -508,7 +464,7 @@ export component MainWindow inherits Window {
         root.lan-access-warning = "";
         root.lan-access-warning-endpoint = "";
         // Keep the failed draft ready to edit and validate it on every new blur.
-        if root.lan-mode && root.lan-port-dirty && root.sponsorship-unobstructed {
+        if root.lan-mode && root.lan-port-dirty {
             lan-port-editor.focus();
         } else { focus-sink.focus(); }
     }
@@ -707,13 +663,15 @@ export component MainWindow inherits Window {
     in property <bool> lock-on-disconnect-available: false;
     in-out property <bool> lock-on-disconnect-enabled: true;
     in-out property <bool> trusted-devices-only: false;
-    in-out property <bool> trusted-devices-open: false;
-    in property <[TrustedDeviceEntry]> trusted-devices;
-    in property <[TrustedDeviceEntry]> trust-candidates;
-    in property <string> device-fingerprint;
-    in property <string> trusted-devices-error;
-    in property <string> trusted-devices-notice;
-    callback trust-action(string, string, string);
+    in property <bool> allow-being-controlled: true;
+    in property <bool> allow-keyboard-sharing: true;
+    in property <bool> hide-when-controlled: false;
+    in property <bool> server-controlled: false;
+    in property <[ControllerEntry]> server-controllers;
+    in property <bool> server-sending-file: false;
+    callback server-disconnect(string);
+    callback server-disconnect-all;
+    callback server-select-file;
     in-out property <string> file-save-path: "";
     in-out property <string> server-host: "";
     in-out property <string> server-port: "";
@@ -754,10 +712,6 @@ export component MainWindow inherits Window {
     callback confirm-update;
     callback cancel-update;
     callback open-website;
-    callback open-afdian-sponsor;
-    callback open-github-sponsor;
-    callback open-kofi-sponsor;
-    callback dismiss-sponsorship;
     callback check-for-updates;
     callback signal-reconnect-requested;
     callback connection-cancel;
@@ -808,21 +762,6 @@ export component MainWindow inherits Window {
         else if root.about-page == AboutPage.component && root.about-component-index != 0 { root.about-page = AboutPage.components; }
         else { root.about-page = AboutPage.overview; }
     }
-    in-out property <bool> sponsorship-open: false;
-    // Automatic prompts must not interrupt another dialog or menu.
-    private property <bool> sponsorship-unobstructed: !root.menu-open && !root.settings-open
-        && !root.self-host-settings-open && !root.about-open && !root.feedback-open
-        && !(root.update-open && root.update-available) && !root.messages-open
-        && !root.update-confirm-open
-        && !root.reset-password-open && !root.alias-open && !root.delete-open
-        && !root.disconnect-open
-        && !root.device-group-open && !root.connection-dialog-open && !root.lan-open
-        && !root.permission-dialog-open && !root.wayland-notice-open
-        && !root.portable-service-dialog-open
-        && !root.portable-service-suppressed-notice-open
-        && root.offline-warning == "" && root.lan-access-warning == "";
-    out property <bool> can-show-sponsorship: !root.sponsorship-open
-        && root.sponsorship-unobstructed;
     // Follow the first available update. Dismissing the dialog replaces this
     // binding, so background checks do not reopen it during this launch.
     // A fork must never prompt to install a CrossDesk release.
@@ -875,8 +814,7 @@ export component MainWindow inherits Window {
         triggered => {
             root.dialog-focus-pending = false;
             if root.settings-open || root.autostart-guide-open
-                || root.wayland-notice-open || root.messages-open || root.about-open || root.feedback-open
-                || (root.sponsorship-open && root.sponsorship-unobstructed) {
+                || root.wayland-notice-open || root.messages-open || root.about-open || root.feedback-open {
                 focus-sink.focus();
             }
         }
@@ -922,10 +860,6 @@ export component MainWindow inherits Window {
     changed about-page => {
         // Restore dialog shortcuts after leaving the selectable license text.
         if root.about-open { root.dialog-focus-pending = true; }
-    }
-
-    changed sponsorship-open => {
-        if root.sponsorship-open { root.dialog-focus-pending = true; }
     }
 
     reset-remote-id => {
@@ -1160,15 +1094,11 @@ export component MainWindow inherits Window {
                     }
                     return accept;
                 }
-                if root.sponsorship-open && root.sponsorship-unobstructed {
-                    if event.text == Key.Escape { root.dismiss-sponsorship(); }
-                    return accept;
-                }
                 if root.messages-open {
                     if event.text == Key.Escape { root.messages-open = false; }
                     return accept;
                 }
-                if root.settings-open && !root.self-host-settings-open && !root.trusted-devices-open {
+                if root.settings-open && !root.self-host-settings-open {
                     if event.text == Key.Escape { root.cancel-settings(); root.settings-open = false; }
                     return accept;
                 }
@@ -1192,6 +1122,100 @@ export component MainWindow inherits Window {
             height: 1px;
             outline-color: UiSurface.separator;
             z: 7;
+        }
+
+        // Being-controlled status lives inside this window: a pinned strip at
+        // the bottom edge replaces the former desktop overlay bar.
+        if root.server-controlled: Rectangle {
+            x: 0px;
+            y: parent.height - 34px;
+            width: parent.width;
+            height: 34px;
+            background: #fff8eb;
+            z: 30;
+            Rectangle {
+                x: 0px; y: 0px; width: parent.width; height: 1px;
+                background: #f0b429;
+            }
+            HorizontalLayout {
+                x: 12px;
+                width: parent.width - 24px;
+                spacing: 10px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                Rectangle {
+                    width: 8px; height: 8px;
+                    y: (parent.height - 8px) / 2;
+                    border-radius: 4px;
+                    background: #d97706;
+                }
+                Text {
+                    text: ServerStrings.controlled
+                        + (root.server-controllers.length > 1 ? " · " + root.server-controllers.length : "");
+                    color: #7c4a03;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                for controller[index] in root.server-controllers: Rectangle {
+                    height: 22px;
+                    y: (parent.height - 22px) / 2;
+                    width: min(parent.width * 0.22, chip-name.preferred-width + 32px);
+                    border-radius: UiRadius.control;
+                    background: #ffffff;
+                    outline-color: #f0b429;
+                    clip: true;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 2px;
+                        spacing: 4px;
+                        chip-name := Text {
+                            text: controller.display-name;
+                            color: #24272d;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        WorkbenchButton {
+                            width: 18px; height: 18px;
+                            y: (parent.height - self.height) / 2;
+                            quiet: true;
+                            icon: FontAwesomeIcons.xmark;
+                            tooltip: ServerStrings.disconnect;
+                            clicked => { root.server-disconnect(controller.remote-id); }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.server-controllers.length == 1: WorkbenchButton {
+                    width: server-send-file-metrics.preferred-width + 24px;
+                    height: 24px;
+                    y: (parent.height - self.height) / 2;
+                    quiet: true;
+                    text: ServerStrings.send-file;
+                    text-size: 12px;
+                    enabled: !root.server-sending-file;
+                    clicked => { root.server-select-file(); }
+                    server-send-file-metrics := Text {
+                        visible: false; accessible-role: none;
+                        text: ServerStrings.send-file; font-size: 12px;
+                    }
+                }
+                WorkbenchButton {
+                    width: server-disconnect-metrics.preferred-width + 24px;
+                    height: 24px;
+                    y: (parent.height - self.height) / 2;
+                    quiet: true;
+                    text: root.server-controllers.length > 1 ? ServerStrings.disconnect-all : ServerStrings.disconnect-one;
+                    text-size: 12px;
+                    text-color: #b42318;
+                    clicked => { root.server-disconnect-all(); }
+                    server-disconnect-metrics := Text {
+                        visible: false; accessible-role: none;
+                        text: ServerStrings.disconnect-all; font-size: 12px;
+                    }
+                }
+            }
         }
 
         // A compact application toolbar keeps global actions outside device cards.
@@ -1428,7 +1452,7 @@ export component MainWindow inherits Window {
                             copy-timer.restart();
                         }
                     }
-                    private property <string> edit-hint: !root.lan-mode || !root.sponsorship-unobstructed
+                    private property <string> edit-hint: !root.lan-mode
                         || root.lan-password-pending ? ""
                         : lan-ip-picker.has-hover ? GalleryStrings.texts[78]
                         : lan-port-hover.has-hover && !lan-port-editor.has-focus ? GalleryStrings.texts[79] : "";
@@ -2726,22 +2750,15 @@ export component MainWindow inherits Window {
                         }
                         SettingsGroup {
                             title: GalleryStrings.texts[120];
-                            rows: 6 + (root.mac-permission-settings-visible ? 1 : 0)
+                            rows: 7 + (root.mac-permission-settings-visible ? 1 : 0)
                                 + (root.portable-service-settings-visible ? 1 : 0);
                             SettingsToggleRow { label: UiStrings.privacy-on-connect; checked <=> root.privacy-on-connect-enabled; enabled: root.privacy-setting-available; }
                             SettingsToggleRow { label: UiStrings.privacy-local-unlock; checked <=> root.privacy-local-unlock-allowed; enabled: root.privacy-setting-available; }
                             SettingsToggleRow { label: UiStrings.lock-on-disconnect; checked <=> root.lock-on-disconnect-enabled; enabled: root.lock-on-disconnect-available; }
                             SettingsToggleRow { label: root.medesk-security-label; checked <=> root.medesk-confirm-each-time; }
-                            SettingsToggleRow { label: TrustStrings.only; checked <=> root.trusted-devices-only; }
-                            SettingsRow {
-                                label: TrustStrings.title; divider: root.mac-permission-settings-visible || root.portable-service-settings-visible;
-                                SettingsButton {
-                                    x: parent.width - self.width - 12px; y: 4px;
-                                    width: max(104px, self.label-width); height: 28px;
-                                    text: TrustStrings.manage;
-                                    clicked => { root.trusted-devices-open = true; root.trust-action("open", "", ""); }
-                                }
-                            }
+                            SettingsToggleRow { label: UiStrings.allow-being-controlled-label; checked <=> root.allow-being-controlled; }
+                            SettingsToggleRow { label: UiStrings.allow-keyboard-sharing-label; checked <=> root.allow-keyboard-sharing; }
+                            SettingsToggleRow { label: UiStrings.hide-when-controlled-label; checked <=> root.hide-when-controlled; }
                             if root.mac-permission-settings-visible: SettingsRow {
                                 label: UiStrings.system-permissions; divider: false;
                                 SettingsButton {
@@ -2868,16 +2885,6 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.trusted-devices-open: TrustedDevicesDialog {
-        z: 51;
-        devices: root.trusted-devices;
-        candidates: root.trust-candidates;
-        local-fingerprint: root.device-fingerprint;
-        error: root.trusted-devices-error;
-        notice: root.trusted-devices-notice;
-        close => { root.trust-action("close", "", ""); root.trusted-devices-open = false; }
-        action(action, id, key) => { root.trust-action(action, id, key); }
-    }
 
     if root.self-host-settings-open: Rectangle {
         background: #15223835;
@@ -2917,53 +2924,6 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.sponsorship-open && root.sponsorship-unobstructed: Rectangle {
-        background: #15223850;
-        z: 38;
-        TouchArea { clicked => { focus-sink.focus(); } }
-        SettingsDialog {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: min(480px, parent.width - 40px);
-            height: self.content-top + sponsorship-content.preferred-height + 24px;
-            title: UiStrings.sponsorship-title;
-            show-close-button: false;
-            sponsorship-content := VerticalLayout {
-                x: 24px; y: parent.content-top;
-                width: parent.width - 48px; height: self.preferred-height;
-                padding: 0px; spacing: 20px;
-                Text {
-                    text: UiStrings.sponsorship-message;
-                    color: WorkbenchStyle.text; font-size: 14px; wrap: word-wrap;
-                    // Match message bodies' 1.5em line height for wrapped text.
-                    font-family: "CrossDesk Message Spacing";
-                }
-                SponsorshipSection {
-                    show-title: false;
-                    open-afdian => { root.open-afdian-sponsor(); }
-                    open-kofi => { root.open-kofi-sponsor(); }
-                    open-github => { root.open-github-sponsor(); }
-                }
-                Text {
-                    text: UiStrings.sponsorship-dismiss-hint;
-                    color: WorkbenchStyle.muted; font-size: 12px; wrap: word-wrap;
-                    font-family: "CrossDesk Message Spacing";
-                }
-                SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
-                HorizontalLayout {
-                    alignment: end;
-                    SettingsButton {
-                        width: max(80px, sponsorship-close-metrics.preferred-width + 24px);
-                        primary: true; text: MessageStrings.close;
-                        clicked => { root.dismiss-sponsorship(); }
-                        sponsorship-close-metrics := Text {
-                            visible: false; text: MessageStrings.close; font-size: 12px;
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     if root.about-open: Rectangle {
         // Use the same bounds throughout the About navigation stack.
@@ -3037,11 +2997,6 @@ export component MainWindow inherits Window {
                                 color: WorkbenchStyle.muted; font-size: 12px; wrap: word-wrap;
                             }
                         }
-                    }
-                    SponsorshipSection {
-                        open-afdian => { root.open-afdian-sponsor(); }
-                        open-kofi => { root.open-kofi-sponsor(); }
-                        open-github => { root.open-github-sponsor(); }
                     }
                     VerticalLayout {
                         spacing: 5px;
@@ -3188,11 +3143,6 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                SponsorshipSection {
-                    open-afdian => { root.open-afdian-sponsor(); }
-                    open-kofi => { root.open-kofi-sponsor(); }
-                    open-github => { root.open-github-sponsor(); }
-                }
 
                 VerticalLayout {
                     vertical-stretch: 0;

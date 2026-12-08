@@ -394,20 +394,6 @@ slint::SharedString UiText(std::string_view value) {
   return slint::SharedString(value);
 }
 
-slint::SharedString TrustFingerprint(std::string fingerprint) {
-  for (size_t i = 8; i < fingerprint.size(); i += 9) fingerprint.insert(i, " ");
-  return UiText(fingerprint);
-}
-
-ui::TrustedDeviceEntry TrustRow(const TrustedDevices::Device& device,
-                               const std::string& remote = {}) {
-  auto id = device.device_id;
-  if (id.rfind("C-", 0) == 0) id.erase(0, 2);
-  return {UiText(remote), UiText(device.public_key),
-      UiText(device.name.empty() ? id : device.name), UiText(id), {},
-      device.desktop_in || device.desktop_out, device.share_in || device.share_out, device.share_in};
-}
-
 void RegisterFontAwesome(slint::Window& window) {
   if (const auto error = window.window_handle().register_font_from_data(
           fa_solid_900_ttf, fa_solid_900_ttf_len)) {
@@ -887,23 +873,6 @@ bool PositionWindowAtCenter(slint::Window& window, const slint::Window& anchor,
   return true;
 }
 
-#if _WIN32
-bool ConfigureWindowsServerWindow(slint::Window& window) {
-  const HWND hwnd = window.win32_hwnd();
-  if (!hwnd) {
-    return false;
-  }
-
-  LONG_PTR ex_style = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
-  ex_style |= WS_EX_TOOLWINDOW;
-  ex_style &= ~WS_EX_APPWINDOW;
-  SetWindowLongPtr(hwnd, GWL_EXSTYLE, ex_style);
-  return SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                      SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED |
-                          SWP_NOACTIVATE) != FALSE;
-}
-#endif
-
 template <typename WindowHandle>
 void DragWindow(WindowHandle& component, int phase, float mouse_x,
                 float mouse_y, WindowDragState& state) {
@@ -1031,8 +1000,6 @@ struct GuiApplication::SlintUi {
       release_note_blocks_model =
           std::make_shared<slint::VectorModel<ui::ReleaseNoteBlock>>();
   std::optional<slint::ComponentHandle<ui::StreamWindow>> stream;
-  std::optional<slint::ComponentHandle<ui::ServerWindow>> server;
-  std::optional<slint::ComponentHandle<ui::ServerStatusBar>> server_bar;
   std::shared_ptr<slint::VectorModel<ui::RecentConnection>> recent_model =
       std::make_shared<slint::VectorModel<ui::RecentConnection>>();
   std::shared_ptr<slint::VectorModel<ui::StreamTab>> tab_model =
@@ -1060,15 +1027,9 @@ struct GuiApplication::SlintUi {
   std::string tab_model_signature;
   std::vector<std::string> controller_ids;
   std::string controller_model_signature;
-  std::string trusted_device_signature;
-  std::shared_ptr<slint::VectorModel<ui::TrustedDeviceEntry>> trusted_device_model =
-      std::make_shared<slint::VectorModel<ui::TrustedDeviceEntry>>();
-  std::shared_ptr<slint::VectorModel<ui::TrustedDeviceEntry>> trust_candidate_model =
-      std::make_shared<slint::VectorModel<ui::TrustedDeviceEntry>>();
   std::string connection_dialog_remote_id;
   bool connection_password_initialized = false;
   bool portable_service_dialog_initialized = false;
-  bool sponsorship_prompt_pending = false;
   std::string recent_model_signature;
   gallery::PreviewResolutionDebouncer recent_preview_resolution;
   gallery::PreviewResolution recent_preview_size;
@@ -1083,18 +1044,9 @@ struct GuiApplication::SlintUi {
   std::string diagnostic_saved_path;
   WindowDragState main_drag;
   WindowDragState stream_drag;
-  WindowDragState server_drag;
   int main_native_titlebar_attempts = 30;
   int stream_live_resize_configuration_attempts = 0;
   int stream_initial_position_attempts = 0;
-  SDL_DisplayID server_display = 0;
-  float server_anchor = 0.3f;
-  float server_drag_anchor = 0.3f;
-  bool server_drag_moved = false;
-  bool server_pointer_pressed = false;
-  bool server_file_dialog_open = false;
-  bool server_suspended_for_dialog = false;
-  server_window_state::EdgeLayout server_layout{};
   int localized_language = -1;
   std::chrono::steady_clock::time_point last_clipboard_poll{};
   slint::Timer video_timer;
@@ -1371,8 +1323,6 @@ void GuiApplication::InitializeUi() {
 #if _WIN32
   ui_->session_end.Start();
 #endif
-  ui_->sponsorship_prompt_pending =
-      config_center_->GetSponsorshipPromptDismissedVersion() != CROSSDESK_VERSION;
   ui_->video_presenter =
       std::make_unique<SlintVideoPresenter>(*video_renderer_);
 #if _WIN32
@@ -1569,6 +1519,9 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
   main->set_lock_on_disconnect_enabled(config_center_->IsLockOnDisconnect());
   main->set_trusted_devices_only(config_center_->IsTrustedDevicesOnly());
+  main->set_allow_being_controlled(config_center_->IsAllowBeingControlled());
+  main->set_allow_keyboard_sharing(config_center_->IsAllowKeyboardSharing());
+  main->set_hide_when_controlled(config_center_->IsHideWhenControlled());
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   main->set_privacy_setting_available(true);
   main->set_lock_on_disconnect_available(true);
@@ -1896,7 +1849,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       main->set_file_save_path(folder);
     }
   });
-  BindTrustedDeviceCallbacks(gallery_window);
+  BindServerCallbacks();
   main->on_save_settings([this, main] {
     return SaveSettingsFromUi(false);
   });
@@ -1974,22 +1927,6 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
   });
   main->on_export_diagnostic_logs([this] { ExportDiagnosticLogs(); });
-  main->on_open_afdian_sponsor([this] {
-    OpenUrl("https://afdian.com/a/kunkundi");
-  });
-  main->on_open_github_sponsor([this] {
-    OpenUrl("https://github.com/sponsors/kunkundi");
-  });
-  main->on_open_kofi_sponsor([this] {
-    OpenUrl("https://ko-fi.com/kunkundi");
-  });
-  main->on_dismiss_sponsorship([this, main] {
-    main->set_sponsorship_open(false);
-    ui_->sponsorship_prompt_pending = false;
-    if (config_center_->SetSponsorshipPromptDismissedVersion(CROSSDESK_VERSION) != 0) {
-      LOG_WARN("Could not save sponsorship prompt dismissal");
-    }
-  });
   main->on_check_for_updates([this] {
     update_checker_->RequestCheck();
     SyncMainWindow();
@@ -2414,58 +2351,17 @@ void GuiApplication::BindStreamCallbacks() {
 }
 
 void GuiApplication::BindServerCallbacks() {
-  if (!ui_->server) {
-    return;
-  }
-  auto& server = *ui_->server;
-  auto& bar = *ui_->server_bar;
-  bar->on_title_drag([this](int phase, float, float) {
-    auto& drag = ui_->server_drag;
-    if (phase == 1) {
-      ui_->server_drag_moved = false;
-      (*ui_->server_bar)->set_dragged(false);
-      drag.active = CanUseGlobalPointerPosition() &&
-          drag.ReadGlobalPointer(&drag.pointer_start_x, &drag.pointer_start_y);
-      ui_->server_drag_anchor = ui_->server_anchor;
-    } else if (phase == 0) {
-      PositionServerWindows();
-      drag.active = false;
-    }
-  });
-  bar->on_toggle_panel([this] {
-    SetServerPanelExpanded(server_window_collapsed_);
-  });
-  bar->on_move_anchor([this](float delta) {
-    ui_->server_anchor = std::clamp(ui_->server_anchor + delta, 0.0f, 1.0f);
-    PositionServerWindows();
-  });
-  const auto dismiss = [this] { SetServerPanelExpanded(false); };
-  bar->on_dismiss_panel(dismiss);
-  server->on_dismiss_panel(dismiss);
-  server->window().on_close_requested([dismiss] {
-    dismiss();
-    return slint::CloseRequestResponse::KeepWindowShown;
-  });
-  bar->window().on_close_requested([dismiss] {
-    dismiss();
-    return slint::CloseRequestResponse::KeepWindowShown;
-  });
-  server->on_controller_selected([this](int index) {
-    if (index < 0 || index >= static_cast<int>(ui_->controller_ids.size())) {
-      return;
-    }
-    selected_server_remote_id_ = ui_->controller_ids[index];
-  });
-  server->on_select_file([this] {
-    if (!selected_server_remote_id_.empty()) OpenFileManager(selected_server_remote_id_);
-  });
-  server->on_disconnect_controller([this](slint::SharedString id) {
+  auto& main = ui_->main;
+  main->on_server_disconnect([this](slint::SharedString id) {
     CloseServerController(std::string(id));
   });
-  server->on_disconnect_all([this] {
+  main->on_server_disconnect_all([this] {
     // Work from the confirmed UI snapshot; a later arrival is a new session.
     const auto ids = ui_->controller_ids;
     for (const auto& id : ids) CloseServerController(id);
+  });
+  main->on_server_select_file([this] {
+    if (!selected_server_remote_id_.empty()) OpenFileManager(selected_server_remote_id_);
   });
 }
 
@@ -2586,7 +2482,7 @@ void GuiApplication::Tick() {
                                 : lan_->ListenerError(display_address)));
     // Show failures one address at a time, without interrupting edits or another
     // dialog. A working listener must not clear another address's error.
-    if (ui_->main->get_lan_mode() && ui_->main->get_can_show_sponsorship() &&
+    if (ui_->main->get_lan_mode() &&
         !ui_->main->get_lan_port_editing() && !ui_->main->get_lan_port_dirty()) {
       if (auto issue = lan_->TakeListenerWarning()) {
         ui_->main->set_lan_access_warning_endpoint(
@@ -2714,19 +2610,8 @@ void GuiApplication::Tick() {
   SyncWindowGeometry(false);
   SyncConnectionDialog();
   SyncPlatformDialogs();
-  // Wait for startup notices and user interactions to finish. Once shown,
-  // never reopen it during this run, even if saving the dismissal fails.
-  if (ui_->sponsorship_prompt_pending &&
-      ui_->main->window().is_visible() &&
-      !ui_->main->window().is_minimized() &&
-      ui_->main->get_can_show_sponsorship() &&
-      !ui_->file_dialog_open && !HasActiveSession()) {
-    ui_->sponsorship_prompt_pending = false;
-    ui_->main->set_sponsorship_open(true);
-  }
   SyncStreamWindow();
   SyncServerWindow();
-  SyncTrustedDevices();
   for (auto it = ui_->file_browsers.begin(); it != ui_->file_browsers.end();) {
     if (!it->second->Tick()) it = ui_->file_browsers.erase(it);
     else {
@@ -3241,6 +3126,7 @@ void GuiApplication::UpdateLocalization() {
   }
 #endif
   ui_localization::ApplyMainWindowStrings(ui_->main, language);
+  ui_localization::ApplyServerStrings(ui_->main, language);
   ui_localization::ApplyStreamWindowStrings(ui_->main, language);
   if (ui_->stream) {
     ui_localization::ApplyStreamWindowStrings(*ui_->stream, language);
@@ -4279,241 +4165,12 @@ void GuiApplication::ScheduleNextVideoFrame() {
                          [this] { ScheduleNextVideoFrame(); });
 }
 
-void GuiApplication::SetServerPanelExpanded(bool expanded) {
-  if (!ui_->server || !ui_->server_bar) return;
-  server_window_collapsed_ = !expanded;
-  (*ui_->server_bar)->set_expanded(expanded);
-  if (expanded) {
-    // SyncServerWindow shows the panel after native creation and placement.
-    PositionServerWindows();
-  } else {
-    (*ui_->server)->set_confirming_disconnect(false);
-    (*ui_->server)->hide();
-  }
-}
-
-void GuiApplication::PositionServerWindows() {
-  if (!ui_->server || !ui_->server_bar) return;
-  auto& bar = *ui_->server_bar;
-  auto& panel = *ui_->server;
-  const float scale = std::max(bar->window().scale_factor(), 0.01f);
-  SDL_Rect bounds{};
-  if (!SDL_GetDisplayUsableBounds(ui_->server_display, &bounds)) {
-    ui_->server_display = SDL_GetPrimaryDisplay();
-    if (!SDL_GetDisplayUsableBounds(ui_->server_display, &bounds)) return;
-  }
-  // Cocoa/SDL uses points; Windows and X11 report desktop pixels.
-#if defined(__APPLE__)
-  const float desktop_scale = 1;
-#else
-  const float desktop_scale = scale;
-#endif
-  const server_window_state::Rect screen{
-      bounds.x / desktop_scale, bounds.y / desktop_scale,
-      bounds.w / desktop_scale, bounds.h / desktop_scale};
-  float pointer_x = 0, pointer_y = 0;
-  bool pressed = false;
-  const bool pointer_valid = CanUseGlobalPointerPosition() &&
-      ui_->server_drag.ReadGlobalPointer(&pointer_x, &pointer_y, &pressed);
-  if (pointer_valid && ui_->server_drag.active) {
-    const float delta = (pointer_y - ui_->server_drag.pointer_start_y) / desktop_scale;
-    if (std::abs(delta) >= 4) {
-      ui_->server_drag_moved = true;
-      bar->set_dragged(true);
-    }
-    if (ui_->server_drag_moved) {
-      const float travel = std::max(1.0f, screen.height - 52.0f);
-      ui_->server_anchor = std::clamp(ui_->server_drag_anchor + delta / travel, 0.0f, 1.0f);
-    }
-    if (!pressed) ui_->server_drag.active = false;
-  }
-  ui_->server_layout = server_window_state::PlacePanel(
-      screen, ui_->server_anchor, bar->get_bar_width(), panel->get_content_height());
-  const auto& layout = ui_->server_layout;
-  bar->set_opens_above(layout.above);
-  const auto apply = [scale](slint::Window& window, const server_window_state::Rect& rect) {
-    const auto size = window.size();
-    const float own_scale = std::max(window.scale_factor(), 0.01f);
-    if (std::abs(size.width / own_scale - rect.width) > 0.5f ||
-        std::abs(size.height / own_scale - rect.height) > 0.5f) {
-      window.set_size(slint::LogicalSize(slint::Size<float>{rect.width, rect.height}));
-    }
-    if (!CanUseGlobalPointerPosition()) return;
-    const auto position = window.position();
-    if (std::abs(position.x / scale - rect.x) <= 0.5f &&
-        std::abs(position.y / scale - rect.y) <= 0.5f) return;
-#if defined(__APPLE__)
-    window.set_position(slint::LogicalPosition(slint::Point<float>{rect.x, rect.y}));
-#else
-    window.set_position(slint::PhysicalPosition(slint::Point<int32_t>{
-        static_cast<int32_t>(std::lround(rect.x * scale)),
-        static_cast<int32_t>(std::lround(rect.y * scale))}));
-#endif
-  };
-  apply(bar->window(), layout.bar);
-  apply(panel->window(), layout.panel);
-  if (pointer_valid) {
-    const float x = pointer_x / desktop_scale;
-    const float y = pointer_y / desktop_scale;
-    if (pressed && !ui_->server_pointer_pressed && !server_window_collapsed_ &&
-        !ui_->server_file_dialog_open && !ui_->server_drag.active &&
-        !server_window_state::Contains(layout.bar, x, y) &&
-        !server_window_state::Contains(layout.panel, x, y)) {
-      SetServerPanelExpanded(false);
-    }
-    ui_->server_pointer_pressed = pressed;
-  }
-}
-
-void GuiApplication::BindTrustedDeviceCallbacks(bool gallery_window) {
-  const auto main = ui_->Window(gallery_window);
-  main->on_trust_action([this, main](
-      slint::SharedString action, slint::SharedString id, slint::SharedString key) {
-    // Pairing itself is automatic now: a signed handshake or a live connection
-    // registers the peer, and the dialog only manages the resulting list.
-    const auto set_error = [&](const char* text) {
-      main->set_trusted_devices_error(
-          UiText(localization::Literal(text, localization_language_index_)));
-    };
-    main->set_trusted_devices_error("");
-    main->set_trusted_devices_notice("");
-    if (action == "open" || action == "close") {
-      SyncTrustedDevices();
-      return;
-    }
-    if (!trusted_devices_) {
-      set_error("无法读取设备身份或可信列表，请修复后再启用。");
-      return;
-    }
-    try {
-      if (action == "remove") {
-        for (const auto& saved : trusted_devices_->List())
-          if (saved.public_key == std::string(key)) MedeskForgetCredential(saved.device_id);
-        if (!RemoveTrustedDevice(std::string(key))) {
-          set_error("无法更新可信设备，请检查列表容量和存储权限后重试。");
-        }
-      } else if (action == "add" && !TrustController(std::string(id), std::string(key))) {
-        set_error("无法更新可信设备，请检查列表容量和存储权限后重试。");
-      }
-    } catch (const std::exception&) {
-      set_error("无法更新可信设备，请检查列表容量和存储权限后重试。");
-    }
-    SyncTrustedDevices();
-  });
-}
-
-void GuiApplication::SyncTrustedDevices() {
-  if (!ui_->main->get_trusted_devices_open()) return;
-  std::vector<ui::TrustedDeviceEntry> saved, candidates;
-  if (trusted_devices_) {
-    for (const auto& device : trusted_devices_->List()) saved.push_back(TrustRow(device));
-    for (const auto& id : ConnectedControllers())
-      if (const auto device = VerifiedController(id);
-          device && !trusted_devices_->Contains(device->public_key))
-        candidates.push_back(TrustRow(*device, id));
-  }
-  std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-    return std::string(a.remote_id) < std::string(b.remote_id);
-  });
-  std::string signature = trusted_devices_ ? "ready" : "unavailable";
-  for (const auto* rows : {&saved, &candidates}) {
-    signature += "|";
-    for (const auto& device : *rows)
-      signature += std::string(device.remote_id) + '\0' + std::string(device.public_key) + '\0' +
-          std::string(device.display_name) + '\0' + std::string(device.device_id) + '\0' +
-          (device.desktop ? "D" : "-") + (device.share ? "S" : "-") + (device.receive_share ? "R" : "-");
-  }
-  if (signature != ui_->trusted_device_signature) {
-    // Tick runs frequently. Hash keys and update Slint only when the rows change.
-    for (auto* rows : {&saved, &candidates})
-      for (auto& device : *rows)
-        device.fingerprint = TrustFingerprint(TrustedDevices::Fingerprint(std::string(device.public_key)));
-    ui_->trusted_device_model->set_vector(std::move(saved));
-    ui_->trust_candidate_model->set_vector(std::move(candidates));
-    ui_->trusted_device_signature = std::move(signature);
-    const auto fingerprint = TrustFingerprint(trusted_devices_ ? trusted_devices_->Fingerprint() : "");
-    for (auto& window : {ui_->main}) {
-      window->set_trusted_devices(ui_->trusted_device_model);
-      window->set_trust_candidates(ui_->trust_candidate_model);
-      window->set_device_fingerprint(fingerprint);
-    }
-  }
-  if (!trusted_devices_) {
-    for (auto& window : {ui_->main})
-      window->set_trusted_devices_error(UiText(localization::Literal(
-          "无法读取设备身份或可信列表，请修复后再启用。", localization_language_index_)));
-  }
-}
-
 void GuiApplication::SyncServerWindow() {
   // The connection map is authoritative. Lifecycle flags record callback
   // intent, but callbacks for different controllers can cross each other, so
   // the final decision must reflect the current connected-controller set.
   need_to_create_server_window_.exchange(false, std::memory_order_acq_rel);
   need_to_destroy_server_window_.exchange(false, std::memory_order_acq_rel);
-  bool has_connected_controller = false;
-  {
-    std::shared_lock lock(connection_status_mutex_);
-    has_connected_controller =
-        std::any_of(connection_status_.begin(), connection_status_.end(),
-                    [](const auto& entry) {
-                      return entry.second == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
-                    });
-  }
-
-  // Privacy protects local display output while preserving capture.
-  // Keep the panel alive throughout privacy transitions so remote
-  // controllers can still see and operate it without resetting its UI state.
-  bool show_controller_window = has_connected_controller;
-#if !defined(_WIN32) && !defined(__APPLE__) && !(defined(__linux__) && !defined(__OHOS__))
-  // Preserve the existing panel behavior on other platforms.
-  const auto privacy_status = privacy_.Snapshot();
-  const bool privacy_covering = privacy_status.overlay_active ||
-      privacy_status.state == PrivacyState::starting ||
-      privacy_status.state == PrivacyState::stopping;
-  show_controller_window = show_controller_window && !privacy_covering;
-#endif
-  if (show_controller_window && !ui_->server) {
-    ui_->server.emplace(ui::ServerWindow::create());
-    ui_->server_bar.emplace(ui::ServerStatusBar::create());
-    RegisterFontAwesome((*ui_->server)->window());
-    RegisterFontAwesome((*ui_->server_bar)->window());
-    (*ui_->server)->set_controllers(ui_->controller_model);
-    server_window_collapsed_ = true;
-    ui_->server_display = DisplayForSlintWindow(ui_->main->window());
-    ui_->server_anchor = 0.3f;
-    ui_->server_drag.active = false;
-    ui_->server_drag_moved = false;
-    ui_->server_pointer_pressed = false;
-    ui_->server_suspended_for_dialog = false;
-    BindServerCallbacks();
-    ui_localization::ApplyServerStrings(*ui_->server, localization_language_index_);
-    ui_localization::ApplyServerStrings(*ui_->server_bar, localization_language_index_);
-    server_window_created_ = true;
-    server_window_inited_ = true;
-  }
-  if (!show_controller_window && ui_->server) {
-    (*ui_->server)->hide();
-    (*ui_->server_bar)->hide();
-    // Keep handles alive until the pending native file dialog completes.
-    if (ui_->server_file_dialog_open) {
-      server_window_collapsed_ = true;
-      (*ui_->server_bar)->set_expanded(false);
-      (*ui_->server)->set_confirming_disconnect(false);
-      ui_->server_suspended_for_dialog = true;
-      return;
-    }
-    ui_->server.reset();
-    ui_->server_bar.reset();
-    ui_->server_drag.active = false;
-    server_window_created_ = false;
-    server_window_inited_ = false;
-  }
-  if (!ui_->server) return;
-  if (ui_->server_suspended_for_dialog) {
-    ui_->server_suspended_for_dialog = false;
-  }
-
   std::vector<ui::ControllerEntry> controllers;
   {
     std::shared_lock lock(connection_status_mutex_);
@@ -4527,8 +4184,8 @@ void GuiApplication::SyncServerWindow() {
       controllers.push_back({UiText(id), UiText(name)});
     }
   }
-  // Stable ordering and model identity preserve radio selection, hover and
-  // scrolling while the 16 ms UI timer reconciles asynchronous peer events.
+  // Stable ordering and model identity preserve hover and button state while
+  // the UI timer reconciles asynchronous peer events.
   std::sort(controllers.begin(), controllers.end(), [](const auto& a, const auto& b) {
     return std::string(a.remote_id) < std::string(b.remote_id);
   });
@@ -4539,29 +4196,34 @@ void GuiApplication::SyncServerWindow() {
     signature += std::string(controller.remote_id) + '\0' +
                  std::string(controller.display_name) + '\0';
   }
-  if (ids != ui_->controller_ids) (*ui_->server)->set_confirming_disconnect(false);
-  ui_->controller_ids = std::move(ids);
   if (signature != ui_->controller_model_signature) {
     ui_->controller_model->set_vector(std::move(controllers));
-    ui_->controller_model_signature = std::move(signature);
+    ui_->controller_model_signature = signature;
   }
-  const int selected = server_window_state::ReconcileSelectedController(
+  ui_->controller_ids = std::move(ids);
+  server_window_state::ReconcileSelectedController(
       ui_->controller_ids, &selected_server_remote_id_);
-  (*ui_->server)->set_selected_controller(selected);
-  (*ui_->server_bar)->set_controller_count(static_cast<int>(ui_->controller_ids.size()));
-  ui_localization::ApplyServerStrings(*ui_->server, localization_language_index_);
-  ui_localization::ApplyServerStrings(*ui_->server_bar, localization_language_index_);
-  (*ui_->server)->set_sending_file(transfers_.global_state().file_sending_.load());
-  PositionServerWindows();
-  const auto show_prepared = [](slint::Window& window) {
-    if (window.is_visible() || !NativeWindowReady(window)) return;
-#if _WIN32
-    if (!ConfigureWindowsServerWindow(window)) return;
+  const bool controlled = !ui_->controller_ids.empty();
+  auto& main = ui_->main;
+  main->set_server_controlled(controlled);
+  main->set_server_controllers(ui_->controller_model);
+  main->set_server_sending_file(transfers_.global_state().file_sending_.load());
+
+#ifdef _WIN32
+  // "Hide when controlled": once a controller connects, remove every local
+  // trace of the app - the main window and the tray icon. Restoring the tray
+  // icon on disconnect keeps the app reachable again without a relaunch.
+  if (ui_->tray) {
+    const bool hide = controlled && config_center_ &&
+                      config_center_->IsHideWhenControlled();
+    if (hide) {
+      ui_->tray->RemoveTrayIcon();
+      if (main->window().is_visible() && !ui_->stream) main->window().hide();
+    } else {
+      ui_->tray->RestoreTrayIcon();
+    }
+  }
 #endif
-    window.show();
-  };
-  show_prepared((*ui_->server_bar)->window());
-  if (!server_window_collapsed_) show_prepared((*ui_->server)->window());
 }
 
 void GuiApplication::CancelFileTransfer(uint32_t file_id) {
@@ -4837,19 +4499,6 @@ bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
   const auto previous_connection_mode = config_center_->GetConnectionMode();
   auto& main = ui_->Window(gallery_window);
   main->set_settings_save_error("");
-  if ((!main->get_trusted_devices_only() ||
-       (main->get_medesk_confirm_each_time() && !config_center_->MedeskConfirmEachTime())) &&
-      config_center_->MedeskEnrollmentGuard()) {
-    main->set_settings_save_error(UiText(localization_language_index_ == 0
-        ? "已签发免输密码配对码。先在本机更换远控密码，再修改此安全设置。"
-        : "Change this PC's remote access password before changing this security setting."));
-    return false;
-  }
-  if (main->get_trusted_devices_only() && !trusted_devices_) {
-    main->set_settings_save_error(UiText(localization::Literal(
-        "无法读取设备身份或可信列表，请修复后再启用。", localization_language_index_)));
-    return false;
-  }
   const bool has_endpoint = main->get_self_hosted_enabled() ||
       !std::string(main->get_server_host()).empty() ||
       !std::string(main->get_server_port()).empty();
@@ -5006,12 +4655,13 @@ bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
                sizeof(file_transfer_save_path_buf_) - 1);
   config_center_->SetFileTransferSavePath(path);
 
-  if (config_center_->SetTrustedDevicesOnly(main->get_trusted_devices_only()) != 0) {
+  if (config_center_->SetAllowBeingControlled(main->get_allow_being_controlled()) != 0 ||
+      config_center_->SetAllowKeyboardSharing(main->get_allow_keyboard_sharing()) != 0 ||
+      config_center_->SetHideWhenControlled(main->get_hide_when_controlled()) != 0) {
     main->set_settings_save_error(UiText(localization::Literal(
-        "无法保存可信设备设置，请重试。", localization_language_index_)));
+        "无法保存被控设置，请重试。", localization_language_index_)));
     return false;
   }
-  TickControllerTrust();
   if (!PublishSharedIdentity(true)) {
     main->set_settings_save_error(UiText(localization::Literal(
         "保存失败，请重试", localization_language_index_)));
@@ -5101,6 +4751,9 @@ void GuiApplication::TickDeskflowPairing() {
   // of waiting for a pairing that would never arrive.
   if (!deskflow_ || !lan_ || !trusted_devices_)
     return;
+  // With sharing disabled this machine neither advertises its sharing
+  // endpoint nor accepts a peer's input, so a paired session cannot start.
+  if (config_center_ && !config_center_->IsAllowKeyboardSharing()) return;
   std::string pin;
   try {
     pin = deskflow_->fingerprint();
@@ -5214,6 +4867,12 @@ void GuiApplication::DeskflowAction(const std::string& action, const std::string
       throw std::runtime_error(t("请先切换到内网；键鼠共享需要两台电脑在同一内网。",
                                  "Switch to LAN mode first; sharing needs both computers on the same LAN."));
     const bool receive = action == "receiver" || action == "receiver-key";
+    if (receive && config_center_ && !config_center_->IsAllowKeyboardSharing()) {
+      main->set_offline_warning(UiText(t(
+          "已在常用设置中关闭「允许被键鼠共享」。",
+          "Keyboard and mouse sharing is disabled in Settings.")));
+      return;
+    }
     std::optional<TrustedDevices::Device> trusted;
     for (const auto& peer : trusted_devices_->List()) {
       if (!peer.endpoint || peer.endpoint.deskflow_pin.empty()) continue;
@@ -6142,10 +5801,6 @@ void GuiApplication::Cleanup() {
     }
     (*ui_->stream)->hide();
     ui_->stream.reset();
-  }
-  if (ui_->server) {
-    (*ui_->server)->hide();
-    (*ui_->server_bar)->hide();
   }
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
   if (ui_->tray) {

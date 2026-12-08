@@ -30,6 +30,8 @@ class WinTray {
 
   void MinimizeToTray();
   void RemoveTrayIcon();
+  // Re-add the icon after RemoveTrayIcon; a no-op while the icon is present.
+  void RestoreTrayIcon() { EnsureTrayIcon(); }
   bool HandleTrayMessage(MSG* msg);
 
  private:

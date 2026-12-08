@@ -51,7 +51,9 @@ void GuiRuntime::InitializeLan() {
 #ifdef _WIN32
   hooks.still_trusted = [this](const std::string& key, bool incoming, const std::string& address) {
     // An enrolled device is authorized independently of the "ask every time"
-    // policy, which only governs ordinary password logins.
+    // policy, which only governs ordinary password logins. The master
+    // admission switch still applies to enrolled devices.
+    if (!config_center_ || !config_center_->IsAllowBeingControlled()) return false;
     if (!trusted_devices_ || !lan_ || lan_stopping_) return false;
     const auto device = trusted_devices_->Find(key);
     // The public-key proof in the handshake already authenticates the peer,
@@ -64,6 +66,9 @@ void GuiRuntime::InitializeLan() {
     return true;
   };
 #endif
+  hooks.allow_control = [this] {
+    return config_center_ && config_center_->IsAllowBeingControlled();
+  };
   hooks.error = [this](const std::string& error) {
     if (!lan_stopping_ && !stopping_) lan_error_ = error;
   };
@@ -86,7 +91,7 @@ void GuiRuntime::InitializeLan() {
     params.turn_mode = MiniRtcTurnMode::MiniRtcTurnDisabled;
     params.video_content_type = MiniRtcVideoContentType::ScreenContent;
     params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
-    params.video_frame_rate = 60;
+    params.video_frame_rate = 30;
     params.video_degradation_preference =
         MiniRtcVideoDegradationPreference::MaintainResolution;
     params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
@@ -146,6 +151,9 @@ void GuiRuntime::InitializeLan() {
       std::unique_lock lock(remote_sessions_mutex_);
       lan_controllers_.erase(session->key);
     } else if (auto props = FindRemoteSession(session->key)) {
+      // Surface the admission switch rejection so the dialog explains why the
+      // host refused the connection instead of hinting at a wrong password.
+      if (session->error == "ControlDisabled") lan_error_ = "ControlDisabled";
       // A rejected password must not be replayed from the credential store on
       // the next attempt; drop it and let the prompt ask again. A failed trust
       // handshake never carried a password, so its stored credential survives

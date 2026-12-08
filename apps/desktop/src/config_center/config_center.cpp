@@ -181,6 +181,12 @@ int ConfigCenter::Load() {
   medesk_enrollment_guard_.store(
       ini_->GetBoolValue(section_, "medesk_enrollment_guard", false));
   if (MedeskEnrollmentGuard()) trusted_devices_only_.store(true);
+  allow_being_controlled_.store(
+      ini_->GetBoolValue(section_, "allow_being_controlled", true));
+  allow_keyboard_sharing_.store(
+      ini_->GetBoolValue(section_, "allow_keyboard_sharing", true));
+  hide_when_controlled_.store(
+      ini_->GetBoolValue(section_, "hide_when_controlled", false));
   save_remote_previews_.store(
       ini_->GetBoolValue(section_, "save_remote_previews", true));
   pause_video_when_minimized_.store(
@@ -285,6 +291,9 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", IsTrustedDevicesOnly());
   ini_->SetBoolValue(section_, "medesk_enrollment_guard", MedeskEnrollmentGuard());
+  ini_->SetBoolValue(section_, "allow_being_controlled", allow_being_controlled_.load());
+  ini_->SetBoolValue(section_, "allow_keyboard_sharing", allow_keyboard_sharing_.load());
+  ini_->SetBoolValue(section_, "hide_when_controlled", hide_when_controlled_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
                     save_remote_previews_.load());
   ini_->SetLongValue(section_, "medesk_resolution", medesk_resolution_.load());
@@ -319,6 +328,8 @@ std::string ConfigCenter::ExportSharedHostConfig() const {
   host.SetLongValue(section_, "video_encode_format", static_cast<long>(video_encode_format_));
   host.SetBoolValue(section_, "trusted_devices_only", IsTrustedDevicesOnly());
   host.SetBoolValue(section_, "medesk_enrollment_guard", MedeskEnrollmentGuard());
+  host.SetBoolValue(section_, "allow_being_controlled", allow_being_controlled_.load());
+  host.SetBoolValue(section_, "allow_keyboard_sharing", allow_keyboard_sharing_.load());
   host.SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   host.SetBoolValue(section_, "enable_privacy_screen", false);
   host.SetBoolValue(section_, "save_remote_previews", false);
@@ -344,6 +355,8 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents,
   const bool trusted = host.GetBoolValue(section_, "trusted_devices_only", false);
   if (guard && !trusted) return -1;
   const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", false);
+  const bool allow_control = host.GetBoolValue(section_, "allow_being_controlled", true);
+  const bool allow_sharing = host.GetBoolValue(section_, "allow_keyboard_sharing", true);
   MiniRtcSignalServerAddress address{};
   if (!IsValidTurnModeValue(turn) || codec < 0 || codec > 1 ||
       (self_hosted && (port < 1 || port > 65535 ||
@@ -353,6 +366,8 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents,
                    {"turn_mode", std::to_string(turn)}, {"video_encode_format", std::to_string(codec)},
                    {"trusted_devices_only", trusted ? "true" : "false"},
                    {"medesk_enrollment_guard", guard ? "true" : "false"},
+                   {"allow_being_controlled", allow_control ? "true" : "false"},
+                   {"allow_keyboard_sharing", allow_sharing ? "true" : "false"},
                    {"lock_on_disconnect", lock ? "true" : "false"}}) != 0) return -1;
   enable_self_hosted_ = self_hosted;
   signal_server_host_ = server;
@@ -361,6 +376,8 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents,
   video_encode_format_ = static_cast<VIDEO_ENCODE_FORMAT>(codec);
   trusted_devices_only_.store(trusted);
   medesk_enrollment_guard_.store(guard);
+  allow_being_controlled_.store(allow_control);
+  allow_keyboard_sharing_.store(allow_sharing);
   lock_on_disconnect_.store(lock);
   return 0;
 }
@@ -578,6 +595,27 @@ int ConfigCenter::SetMedeskEnrollmentGuard(bool enabled) {
   if (StoreValues({{"medesk_enrollment_guard", enabled ? "true" : "false"}}) != 0)
     return -1;
   medesk_enrollment_guard_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetAllowBeingControlled(bool enabled) {
+  if (StoreValues({{"allow_being_controlled", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  allow_being_controlled_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetAllowKeyboardSharing(bool enabled) {
+  if (StoreValues({{"allow_keyboard_sharing", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  allow_keyboard_sharing_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetHideWhenControlled(bool enabled) {
+  if (StoreValues({{"hide_when_controlled", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  hide_when_controlled_.store(enabled);
   return 0;
 }
 

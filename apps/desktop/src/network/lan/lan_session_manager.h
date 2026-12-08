@@ -78,6 +78,9 @@ class SessionManager {
     std::function<nlohmann::json(const std::string&, const std::string&)> prove;
     std::function<std::string(const nlohmann::json&, const std::string&)> verify;
     std::function<bool(const std::string&, bool, const std::string&)> still_trusted;
+    // Admission switch: when it returns false, every incoming auth (password
+    // and trust proof alike) is rejected with "ControlDisabled".
+    std::function<bool()> allow_control;
   };
   SessionManager(std::filesystem::path directory, Hooks hooks);
   ~SessionManager();

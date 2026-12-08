@@ -140,13 +140,18 @@ bool GuiRuntime::TrustedControllerAllowed(const std::string& id) {
     return mirrored_controllers_.contains(id);
   }
 #endif
-  if (!config_center_ || !config_center_->IsTrustedDevicesOnly()) return true;
+  // The master admission switch wins over every other policy: when the user
+  // turned "allow being controlled" off, no incoming controller is admitted.
+  if (!config_center_ || !config_center_->IsAllowBeingControlled()) return false;
+  if (!config_center_->IsTrustedDevicesOnly()) return true;
   std::lock_guard lock(controller_trust_mutex_);
   const auto it = controller_trust_.find(id);
   return it != controller_trust_.end() && it->second.IsTrusted(trusted_devices_.get());
 }
 
 bool GuiRuntime::BeginControllerTrust(const std::string& id, PeerEventHandler* events) {
+  // The master admission switch rejects the controller before any trust work.
+  if (!config_center_ || !config_center_->IsAllowBeingControlled()) return false;
   if (managed_host_frontend_ && !events->IsDirect()) return TrustedControllerAllowed(id);
   const bool required = config_center_->IsTrustedDevicesOnly();
   std::lock_guard lock(controller_trust_mutex_);
@@ -251,11 +256,20 @@ void GuiRuntime::TickControllerTrust() {
   std::vector<Action> actions;
   const auto now = std::chrono::steady_clock::now();
   const bool required = config_center_->IsTrustedDevicesOnly();
+  // The admission switch closes existing controller sessions immediately:
+  // disabling "allow being controlled" must not wait for a timeout.
+  const bool rejected = !config_center_ || !config_center_->IsAllowBeingControlled();
   {
     std::lock_guard lock(controller_trust_mutex_);
     for (auto& [id, state] : controller_trust_) {
       if (managed_host_frontend_ && state.events == peer_events_.get()) continue;
       if (state.closing) continue;
+      if (rejected) {
+        state.invalid = true;
+        state.closing = true;
+        actions.push_back({id, state.events, {}, -1});
+        continue;
+      }
       const bool trusted = state.IsTrusted(trusted_devices_.get());
       if (required && (state.invalid || (state.verified && !trusted) ||
                        (!state.verified && now >= state.deadline))) {

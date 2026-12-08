@@ -56,6 +56,9 @@ class ConfigCenter {
   int SetTrustedDevicesOnly(bool enabled);
   int SetMedeskEnrollmentGuard(bool enabled);
   bool MedeskEnrollmentGuard() const { return medesk_enrollment_guard_.load(); }
+  int SetAllowBeingControlled(bool enabled);
+  int SetAllowKeyboardSharing(bool enabled);
+  int SetHideWhenControlled(bool enabled);
   int SetSaveRemotePreviews(bool enabled);
   int SetPauseVideoWhenMinimized(bool enabled);
   int SetMedeskConnectionPreferences(int resolution, bool confirm_each_time);
@@ -87,6 +90,9 @@ class ConfigCenter {
   bool IsPrivacyLocalUnlockAllowed() const;
   bool IsLockOnDisconnect() const;
   bool IsTrustedDevicesOnly() const;
+  bool IsAllowBeingControlled() const { return allow_being_controlled_.load(); }
+  bool IsAllowKeyboardSharing() const { return allow_keyboard_sharing_.load(); }
+  bool IsHideWhenControlled() const { return hide_when_controlled_.load(); }
   bool IsSaveRemotePreviews() const;
   bool IsPauseVideoWhenMinimized() const;
   bool IsPortableServicePromptSuppressed() const;
@@ -125,6 +131,9 @@ class ConfigCenter {
   std::atomic<bool> lock_on_disconnect_{false};
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> medesk_enrollment_guard_{false};
+  std::atomic<bool> allow_being_controlled_{true};
+  std::atomic<bool> allow_keyboard_sharing_{true};
+  std::atomic<bool> hide_when_controlled_{false};
   std::atomic<bool> save_remote_previews_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
   std::atomic<int> medesk_resolution_{0};
