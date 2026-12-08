@@ -19,10 +19,20 @@ std::string GuiRuntime::MedeskCredentialTarget(const std::string& device_id) con
   }
   if (key.empty()) return {};
   const bool self_hosted = config_center_->IsSelfHosted();
-  return "medesk:enrolled-v2/" + nlohmann::json::array({
-      self_hosted ? config_center_->GetSignalServerHost() : config_center_->GetDefaultServerHost(),
-      self_hosted ? config_center_->GetSignalServerPort() : config_center_->GetDefaultSignalServerPort(),
-      device_id, key}).dump(-1, ' ', true);
+  const std::string host = self_hosted ? config_center_->GetSignalServerHost()
+                                       : config_center_->GetDefaultServerHost();
+  const unsigned port = self_hosted
+                            ? static_cast<unsigned>(config_center_->GetSignalServerPort())
+                            : static_cast<unsigned>(config_center_->GetDefaultSignalServerPort());
+  if (key.empty()) {
+    // Unpaired manual connections still honour "remember password". The entry
+    // stays scoped to this Windows user and this signal server, and is keyed by
+    // device ID only, so it never unlocks a different peer.
+    return "medesk:manual-v1/" +
+           nlohmann::json::array({host, port, device_id}).dump(-1, ' ', true);
+  }
+  return "medesk:enrolled-v2/" +
+         nlohmann::json::array({host, port, device_id, key}).dump(-1, ' ', true);
 }
 
 std::string GuiRuntime::MedeskReadCredential(const std::string& device_id) const {
